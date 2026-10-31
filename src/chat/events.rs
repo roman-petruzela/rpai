@@ -1,7 +1,7 @@
 //! Events produced while answering a chat message, and their SSE encoding.
 //!
 //! `log`, `message` and `error` keep the format used by earlier frontends.
-//! `status`, `sources` and `done` are additions that older clients
+//! `status`, `sources`, `speech` and `done` are additions that older clients
 //! ignore.
 
 use axum::response::sse::Event;
@@ -63,6 +63,8 @@ pub enum ChatEvent {
     Status(AssistantState),
     Token(String),
     Sources(Vec<SearchResult>),
+    /// A cleaned, complete sentence ready for speech synthesis.
+    Speech(String),
     Done(Box<DoneSummary>),
     Error(String),
 }
@@ -89,6 +91,7 @@ impl ChatEvent {
                 .event("message")
                 .data(text.replace('\r', "")),
             Self::Sources(results) => json_event("sources", &results),
+            Self::Speech(text) => Event::default().event("speech").data(text),
             Self::Done(summary) => json_event("done", &summary),
             Self::Error(text) => Event::default().event("error").data(text),
         }

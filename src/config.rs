@@ -11,6 +11,7 @@ pub struct Config {
     pub history_limit: usize,
     pub web_search_enabled: bool,
     pub memory: MemoryConfig,
+    pub tts: Option<TtsConfig>,
 }
 
 #[derive(Clone, Debug)]
@@ -35,6 +36,22 @@ pub struct MemoryConfig {
     pub idle_delay: Duration,
     pub queue_capacity: usize,
     pub recall_limit: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct TtsConfig {
+    /// Base URL of the Piper HTTP server, e.g. `http://127.0.0.1:5000`.
+    pub base_url: String,
+    /// Synthesis endpoint path; `/synthesize` for current piper1-gpl.
+    pub path: String,
+    pub voice: Option<String>,
+    pub timeout: Duration,
+}
+
+impl TtsConfig {
+    pub fn synthesize_url(&self) -> String {
+        format!("{}{}", self.base_url, self.path)
+    }
 }
 
 #[derive(Debug)]
@@ -130,6 +147,18 @@ impl Config {
             recall_limit: parse("JARVIS_MEMORY_RECALL_LIMIT", 5usize)?.min(10),
         };
 
+        let tts = var("JARVIS_TTS_URL")
+            .map(|url| -> Result<TtsConfig, ConfigError> {
+                let path = var("JARVIS_TTS_PATH").unwrap_or_else(|| "/synthesize".into());
+                Ok(TtsConfig {
+                    base_url: normalize_base_url(&url),
+                    path: format!("/{}", path.trim_start_matches('/')),
+                    voice: var("JARVIS_TTS_VOICE"),
+                    timeout: seconds("JARVIS_TTS_TIMEOUT_SECS", 60)?,
+                })
+            })
+            .transpose()?;
+
         Ok(Self {
             address: parse("JARVIS_ADDR", SocketAddr::from(([0, 0, 0, 0], 3000)))?,
             api_token: var("JARVIS_API_TOKEN"),
@@ -138,6 +167,7 @@ impl Config {
             history_limit: parse("JARVIS_HISTORY_LIMIT", 10usize)?.clamp(2, 50),
             web_search_enabled: parse_bool("JARVIS_WEB_SEARCH", true)?,
             memory,
+            tts,
         })
     }
 }

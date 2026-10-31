@@ -90,6 +90,9 @@ pub struct StatusResponse {
     embedding_model: String,
     web_search_enabled: bool,
     memory_auto: bool,
+    tts_enabled: bool,
+    /// `None` when TTS is not configured.
+    tts_reachable: Option<bool>,
     active_requests: usize,
 }
 
@@ -100,7 +103,8 @@ struct OllamaStatus {
 }
 
 pub async fn status(State(state): State<AppState>) -> Json<StatusResponse> {
-    let version = match state.llm.version().await {
+    let (version, tts_reachable) = tokio::join!(state.llm.version(), crate::tts::reachable(&state));
+    let version = match version {
         Ok(version) => Some(version),
         Err(error) => {
             tracing::warn!(%error, "Ollama health check failed");
@@ -119,6 +123,8 @@ pub async fn status(State(state): State<AppState>) -> Json<StatusResponse> {
         embedding_model: config.ollama.embedding_model.clone(),
         web_search_enabled: config.web_search_enabled,
         memory_auto: config.memory.auto_analysis,
+        tts_enabled: config.tts.is_some(),
+        tts_reachable,
         active_requests: state.scheduler.active_interactive(),
     })
 }

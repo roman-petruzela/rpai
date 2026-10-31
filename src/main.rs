@@ -6,8 +6,10 @@ mod db;
 mod llm;
 mod memory;
 mod search;
+mod speech;
 mod state;
 mod text;
+mod tts;
 
 use axum::{
     extract::DefaultBodyLimit,
@@ -45,6 +47,7 @@ fn router(state: AppState) -> Router {
             put(api::put_profile).delete(api::delete_profile),
         )
         .route("/projects", post(api::add_project))
+        .route("/tts", post(tts::synthesize))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             api::require_token,
@@ -100,6 +103,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         concurrency = config.ollama.concurrency,
         web_search = config.web_search_enabled,
         memory_auto = config.memory.auto_analysis,
+        tts = config.tts.is_some(),
         "configuration loaded"
     );
     if config.api_token.is_none() && !address.ip().is_loopback() {

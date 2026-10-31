@@ -28,6 +28,9 @@ pub struct ChatRequest {
     /// Permits (but does not force) a web search for this message.
     #[serde(default)]
     pub use_search: bool,
+    /// Requests `speech` events with sentences for text-to-speech.
+    #[serde(default)]
+    pub speak: bool,
 }
 
 fn default_session() -> String {
@@ -63,6 +66,7 @@ impl ChatRequest {
             message,
             session_id,
             use_search: self.use_search,
+            speak: self.speak,
         })
     }
 }

@@ -14,6 +14,7 @@ use tokio::{
 
 use crate::{
     api::{ApiError, Client, DoneSummary, HistoryEntry, ServerEvent, Source, Status},
+    audio::{AudioEvent, Player, Speaker},
     face::FaceState,
     system::{self, Resources},
 };
@@ -30,6 +31,7 @@ pub enum AppEvent {
     RequestFinished(Result<(), ApiError>),
     Status(Result<Status, ApiError>),
     History(Result<Vec<HistoryEntry>, ApiError>),
+    Audio(AudioEvent),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -71,6 +73,11 @@ pub struct App {
     pub status: Option<Status>,
     pub connection_error: Option<String>,
     pub use_search: bool,
+    pub player: Option<Player>,
+    speaker: Option<Speaker>,
+    pub voice_on: bool,
+    /// Number of clips currently playing (0 or 1 with sequential playback).
+    playing: u32,
     pub resources: Option<Resources>,
     pub should_quit: bool,
 }
@@ -93,6 +100,10 @@ impl App {
             status: None,
             connection_error: None,
             use_search: true,
+            player: Player::detect(),
+            speaker: None,
+            voice_on: false,
+            playing: 0,
             resources: system::read(),
             should_quit: false,
         }
@@ -102,17 +113,31 @@ impl App {
         &self.client.config().session_id
     }
 
+    pub fn voice_available(&self) -> bool {
+        self.player.is_some() && self.status.as_ref().is_some_and(|s| s.tts_enabled)
+    }
+
     pub fn face_state(&self) -> FaceState {
-        if let Some((state, until)) = self.flash {
-            if Instant::now() < until {
-                return state;
-            }
+        let flash = self
+            .flash
+            .filter(|(_, until)| Instant::now() < *until)
+            .map(|(state, _)| state);
+        if flash == Some(FaceState::Error) {
+            return FaceState::Error;
+        }
+        // With voice on, the mouth follows audio playback, not text.
+        if self.playing > 0 {
+            return FaceState::Speaking;
+        }
+        if let Some(state) = flash {
+            return state;
         }
         match &self.activity {
             Some(activity) => {
-                let recent_token = activity
-                    .last_token_at
-                    .is_some_and(|at| at.elapsed() < TOKEN_ACTIVITY);
+                let recent_token = !self.voice_on
+                    && activity
+                        .last_token_at
+                        .is_some_and(|at| at.elapsed() < TOKEN_ACTIVITY);
                 if recent_token {
                     FaceState::Speaking
                 } else if activity.server_state == "searching" {
@@ -184,6 +209,11 @@ impl App {
                 self.entries.extend(current);
             }
             AppEvent::History(Err(error)) => self.log(format!("history unavailable: {error}")),
+            AppEvent::Audio(AudioEvent::ClipStarted) => self.playing += 1,
+            AppEvent::Audio(AudioEvent::ClipFinished) => {
+                self.playing = self.playing.saturating_sub(1)
+            }
+            AppEvent::Audio(AudioEvent::Error(error)) => self.log(format!("voice: {error}")),
         }
     }
 
@@ -213,6 +243,11 @@ impl App {
             }
             ServerEvent::Log(line) => self.log(line),
             ServerEvent::Sources(sources) => self.pending_sources = sources,
+            ServerEvent::Speech(sentence) => {
+                if let Some(speaker) = &self.speaker {
+                    speaker.speak(sentence);
+                }
+            }
             ServerEvent::Done(summary) => {
                 let sources = std::mem::take(&mut self.pending_sources);
                 let complete = summary.status == "complete";
@@ -274,13 +309,24 @@ impl App {
             note: None,
         });
         self.pending_sources.clear();
+        self.stop_speaking();
+        let speak = self.voice_on && self.voice_available();
+        if speak {
+            if let Some(player) = self.player.clone() {
+                self.speaker = Some(Speaker::start(
+                    self.client.clone(),
+                    player,
+                    self.events.clone(),
+                ));
+            }
+        }
 
         let client = self.client.clone();
         let events = self.events.clone();
         let use_search = self.use_search;
         let task = tokio::spawn(async move {
             let result = client
-                .stream_chat(message, use_search, false, events.clone())
+                .stream_chat(message, use_search, speak, events.clone())
                 .await;
             let _ = events.send(AppEvent::RequestFinished(result));
         });
@@ -293,9 +339,17 @@ impl App {
         });
     }
 
+    fn stop_speaking(&mut self) {
+        if let Some(speaker) = self.speaker.take() {
+            speaker.stop();
+        }
+        self.playing = 0;
+    }
+
     /// Aborting the request closes the connection; the server then stops
     /// generating and stores the partial answer as interrupted.
     fn cancel(&mut self) {
+        self.stop_speaking();
         if let Some(activity) = self.activity.take() {
             activity.task.abort();
             if let Some(entry) = self.current_assistant() {
@@ -321,6 +375,7 @@ impl App {
                     if self.use_search { "allowed" } else { "off" }
                 ));
             }
+            KeyCode::Char('t') if ctrl => self.toggle_voice(),
             KeyCode::Char('u') if ctrl => {
                 self.input.clear();
                 self.cursor = 0;
@@ -344,7 +399,7 @@ impl App {
             KeyCode::Home => self.cursor = 0,
             KeyCode::End => self.cursor = self.input.chars().count(),
             KeyCode::Enter => self.send(),
-            KeyCode::Esc if self.activity.is_some() => self.cancel(),
+            KeyCode::Esc if self.activity.is_some() || self.playing > 0 => self.cancel(),
             KeyCode::Esc => {
                 self.input.clear();
                 self.cursor = 0;
@@ -355,6 +410,25 @@ impl App {
             KeyCode::Down => self.scroll = self.scroll.saturating_sub(1),
             _ => {}
         }
+    }
+
+    fn toggle_voice(&mut self) {
+        if !self.voice_available() {
+            let reason = if self.player.is_none() {
+                "no audio player found (pw-play, paplay, aplay, ffplay)"
+            } else {
+                "server has no TTS configured"
+            };
+            self.log(format!("voice unavailable: {reason}"));
+            return;
+        }
+        self.voice_on = !self.voice_on;
+        if !self.voice_on {
+            self.stop_speaking();
+        }
+        let player = self.player.as_ref().map_or("", |p| p.name());
+        let state = if self.voice_on { "on" } else { "off" };
+        self.log(format!("voice {state} ({player})"));
     }
 
     fn byte_index(&self, chars: usize) -> usize {
@@ -423,5 +497,6 @@ pub async fn run(terminal: &mut DefaultTerminal, client: Client) -> std::io::Res
     if let Some(activity) = app.activity.take() {
         activity.task.abort();
     }
+    app.stop_speaking();
     Ok(())
 }

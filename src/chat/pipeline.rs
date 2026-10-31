@@ -30,6 +30,7 @@ pub struct ChatInput {
     pub message: String,
     pub session_id: String,
     pub use_search: bool,
+    pub speak: bool,
 }
 
 /// Wraps the event channel. Sending fails only when the client is gone.
@@ -67,6 +68,7 @@ async fn run(state: AppState, input: ChatInput, sink: Sink, request_id: u64) {
         session = %input.session_id,
         message_chars = input.message.chars().count(),
         search_allowed = input.use_search,
+        speak = input.speak,
         "chat request received"
     );
 
@@ -83,7 +85,7 @@ async fn run(state: AppState, input: ChatInput, sink: Sink, request_id: u64) {
     };
     let context_ms = started.elapsed().as_millis();
 
-    let generation = generate(&state, &sink, prepared.messages, started).await;
+    let generation = generate(&state, &input, &sink, prepared.messages, started).await;
     finish(
         &state,
         &input,
@@ -287,6 +289,7 @@ struct Generation {
 
 async fn generate(
     state: &AppState,
+    input: &ChatInput,
     sink: &Sink,
     messages: Vec<Message>,
     started: Instant,
@@ -340,6 +343,12 @@ async fn generate(
     sink.log("LLM: Connection established. Waiting for first token...")
         .await;
 
+    let speak = input.speak && state.config.tts.is_some();
+    if input.speak && !speak {
+        tracing::info!("speech requested but TTS is not configured");
+    }
+    let mut segmenter = speak.then(crate::speech::Segmenter::default);
+
     generation.outcome = loop {
         let event = tokio::select! {
             biased;
@@ -354,8 +363,15 @@ async fn generate(
                     tracing::info!(first_token_ms = ms, "first token received");
                 }
                 generation.reply.push_str(&token);
+                let sentences = segmenter
+                    .as_mut()
+                    .map(|s| s.push(&token))
+                    .unwrap_or_default();
                 if !sink.send(ChatEvent::Token(token)).await {
                     break Outcome::ClientGone;
+                }
+                for sentence in sentences {
+                    sink.send(ChatEvent::Speech(sentence)).await;
                 }
             }
             Some(Ok(StreamEvent::Done(metrics))) => {
@@ -366,6 +382,12 @@ async fn generate(
             None => break Outcome::Failed(LlmError::Incomplete),
         }
     };
+    // The trailing sentence is only spoken for complete answers.
+    if let (Some(segmenter), Outcome::Complete) = (segmenter, &generation.outcome) {
+        for sentence in segmenter.finish() {
+            sink.send(ChatEvent::Speech(sentence)).await;
+        }
+    }
     generation.chunks = stream.chunks;
     if stream.malformed_lines > 0 {
         tracing::warn!(

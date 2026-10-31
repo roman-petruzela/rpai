@@ -126,7 +126,7 @@ fn draw_side(frame: &mut Frame, area: Rect, app: &App) {
 
     let [face_area, stats_area, log_area] = Layout::vertical([
         Constraint::Length(8),
-        Constraint::Length(7),
+        Constraint::Length(8),
         Constraint::Min(0),
     ])
     .areas(inner);
@@ -205,6 +205,13 @@ fn draw_side(frame: &mut Frame, area: Rect, app: &App) {
             "disabled".into()
         },
     ));
+    let voice = match (&app.player, &app.status) {
+        (None, _) => "no player".to_string(),
+        (_, Some(s)) if !s.tts_enabled => "not configured".to_string(),
+        (_, Some(s)) if s.tts_reachable == Some(false) => "TTS offline".to_string(),
+        _ => on_off(app.voice_on).to_string(),
+    };
+    stats.push(metric("Voice", voice));
     frame.render_widget(Paragraph::new(stats), stats_area);
 
     let height = log_area.height.saturating_sub(1) as usize;
@@ -337,6 +344,7 @@ fn draw_help(frame: &mut Frame, area: Rect, _app: &App) {
         ("Enter", "send"),
         ("Esc", "cancel/clear"),
         ("Ctrl+S", "search"),
+        ("Ctrl+T", "voice"),
         ("PgUp/PgDn", "scroll"),
         ("Ctrl+C", "quit"),
     ];

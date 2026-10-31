@@ -1,6 +1,7 @@
 //! Shared application state.
 
 use std::sync::Arc;
+use tokio::sync::Semaphore;
 
 use crate::{
     config::Config,
@@ -18,6 +19,7 @@ pub struct AppState {
     pub memory: MemoryQueue,
     /// Shared client for search and other outbound HTTP.
     pub http: reqwest::Client,
+    pub tts_permits: Arc<Semaphore>,
 }
 
 impl AppState {
@@ -51,6 +53,7 @@ impl AppState {
             scheduler,
             memory,
             http,
+            tts_permits: Arc::new(Semaphore::new(1)),
         })
     }
 }

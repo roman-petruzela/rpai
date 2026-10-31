@@ -5,6 +5,7 @@
 
 mod api;
 mod app;
+mod audio;
 mod face;
 mod system;
 mod ui;

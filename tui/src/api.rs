@@ -40,6 +40,10 @@ pub struct Status {
     pub model: String,
     pub ollama: OllamaStatus,
     pub web_search_enabled: bool,
+    #[serde(default)]
+    pub tts_enabled: bool,
+    #[serde(default)]
+    pub tts_reachable: Option<bool>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -89,6 +93,7 @@ pub enum ServerEvent {
     Status(String),
     Token(String),
     Sources(Vec<Source>),
+    Speech(String),
     Done(DoneSummary),
     Error(String),
 }
@@ -199,6 +204,24 @@ impl Client {
         }
         Ok(())
     }
+
+    /// Fetches WAV audio for one sentence from the backend.
+    pub async fn synthesize(&self, text: &str) -> Result<Vec<u8>, ApiError> {
+        let response = self
+            .request(reqwest::Method::POST, "tts")
+            .timeout(Duration::from_secs(90))
+            .json(&serde_json::json!({ "text": text }))
+            .send()
+            .await
+            .map_err(describe)?;
+        let status = response.status();
+        if !status.is_success() {
+            let body: serde_json::Value = response.json().await.unwrap_or_default();
+            let message = body["error"].as_str().unwrap_or("speech failed");
+            return Err(ApiError(format!("TTS HTTP {}: {message}", status.as_u16())));
+        }
+        Ok(response.bytes().await.map_err(describe)?.to_vec())
+    }
 }
 
 fn decode_event(name: &str, data: String) -> Option<ServerEvent> {
@@ -207,6 +230,7 @@ fn decode_event(name: &str, data: String) -> Option<ServerEvent> {
         "message" => ServerEvent::Token(data),
         "log" => ServerEvent::Log(data),
         "error" => ServerEvent::Error(data),
+        "speech" => ServerEvent::Speech(data),
         "status" => ServerEvent::Status(json(&data)?["state"].as_str()?.to_string()),
         "sources" => ServerEvent::Sources(serde_json::from_str(&data).ok()?),
         "done" => ServerEvent::Done(serde_json::from_str(&data).ok()?),
