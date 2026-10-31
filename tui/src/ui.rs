@@ -24,7 +24,14 @@ pub const BORDER: Color = Color::Rgb(36, 51, 74);
 pub const TEXT: Color = Color::Rgb(229, 237, 248);
 
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-const SIDE_WIDTH: u16 = 30;
+/// The side panel grows on wide terminals so the face has room.
+fn side_width(total: u16) -> u16 {
+    match total {
+        150.. => 50,
+        120.. => 42,
+        _ => 32,
+    }
+}
 
 fn panel(title: &str) -> Block<'_> {
     Block::default()
@@ -47,9 +54,10 @@ pub fn draw(frame: &mut Frame, app: &App) {
     .areas(frame.area());
 
     draw_header(frame, header, app);
-    if body.width >= SIDE_WIDTH + 30 {
+    let side_width = side_width(body.width);
+    if body.width >= side_width + 30 {
         let [side, chat] =
-            Layout::horizontal([Constraint::Length(SIDE_WIDTH), Constraint::Min(30)]).areas(body);
+            Layout::horizontal([Constraint::Length(side_width), Constraint::Min(30)]).areas(body);
         draw_side(frame, side, app);
         draw_conversation(frame, chat, app);
     } else {
@@ -107,6 +115,43 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
     }
 }
 
+/// Brightness levels; neighbouring cells with the same level share a span.
+const SHADES: f32 = 12.0;
+
+fn shade(base: Color, light: f32) -> Color {
+    let Color::Rgb(r, g, b) = base else {
+        return base;
+    };
+    let level = (light.clamp(0.0, 1.0) * SHADES).round() / SHADES;
+    let scale = |channel: u8| (channel as f32 * (0.12 + 0.88 * level)) as u8;
+    Color::Rgb(scale(r), scale(g), scale(b))
+}
+
+fn face_line(row: &[face::Cell], base: Color) -> Line<'static> {
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut run = String::new();
+    let mut run_color = None;
+    for cell in row {
+        let color = (cell.glyph != ' ').then(|| shade(base, cell.light));
+        if color != run_color && !run.is_empty() {
+            spans.push(styled_run(std::mem::take(&mut run), run_color));
+        }
+        run_color = color;
+        run.push(cell.glyph);
+    }
+    if !run.is_empty() {
+        spans.push(styled_run(run, run_color));
+    }
+    Line::from(spans)
+}
+
+fn styled_run(text: String, color: Option<Color>) -> Span<'static> {
+    match color {
+        Some(color) => Span::styled(text, Style::default().fg(color)),
+        None => Span::raw(text),
+    }
+}
+
 fn seconds(ms: u64) -> String {
     format!("{:.1}s", ms as f64 / 1000.0)
 }
@@ -124,16 +169,27 @@ fn draw_side(frame: &mut Frame, area: Rect, app: &App) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
+    // Leave room below the face for the state label, stats and a few log lines.
+    let face_rows = ((inner.width.saturating_sub(2) as f32 / face::CELL_ASPECT) as u16)
+        .min(inner.height.saturating_sub(13))
+        .max(3);
     let [face_area, stats_area, log_area] = Layout::vertical([
-        Constraint::Length(8),
+        Constraint::Length(face_rows + 1),
         Constraint::Length(8),
         Constraint::Min(0),
     ])
     .areas(inner);
 
-    let mut face_lines: Vec<Line> = face::render(state, app.tick)
-        .into_iter()
-        .map(|line| Line::from(Span::styled(line, Style::default().fg(state.color()))).centered())
+    let grid = face::render(
+        state,
+        app.tick,
+        face_rows as usize,
+        inner.width as usize,
+        face::CELL_ASPECT,
+    );
+    let mut face_lines: Vec<Line> = grid
+        .iter()
+        .map(|row| face_line(row, state.color()).centered())
         .collect();
     let busy = app.activity.is_some();
     let indicator = if busy {

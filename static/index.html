@@ -54,7 +54,8 @@
         .header-actions { display: flex; gap: 8px; align-items: center; }
 
         aside { padding: 16px; display: flex; flex-direction: column; gap: 14px; min-height: 0; }
-        .face { margin: 0; text-align: center; font: 15px/1.25 var(--mono); color: var(--accent); transition: color .3s; white-space: pre; }
+        /* line-height = 2 x glyph width (0.6em) keeps the face round, like the terminal. */
+        .face { margin: 0 auto; text-align: center; font: 9px/1.2 var(--mono); letter-spacing: 0; white-space: pre; user-select: none; }
         .state { text-align: center; font: 700 11px var(--mono); letter-spacing: 2px; }
         .stats { font: 12px/1.8 var(--mono); color: var(--muted); }
         .stats b { color: var(--text); font-weight: 500; }
@@ -121,7 +122,7 @@
             body { padding: 6px; }
             .app { grid-template-columns: 1fr; gap: 6px; }
             aside { flex-direction: row; align-items: center; padding: 8px 12px; }
-            .face { font-size: 9px; } .stats, .toggles .optional { display: none; }
+            .face { font-size: 4px; } .stats, .toggles .optional { display: none; }
             .toggles { flex-direction: row; flex-wrap: wrap; }
             footer { grid-column: 1; }
             main#chat { padding: 14px; }
@@ -201,27 +202,113 @@ async function api(path, options = {}) {
     return response;
 }
 
-/* ---------- Face (same frames as the terminal client) ---------- */
+/* ---------- Face: same geometry as the terminal client (tui/src/face.rs) ---------- */
 const COLORS = { idle: "var(--accent)", listening: "var(--user)", thinking: "var(--amber)", searching: "var(--scan)", speaking: "var(--accent)", success: "var(--green)", error: "var(--red)" };
+const RGB = { idle: [56, 189, 248], listening: [167, 139, 250], thinking: [251, 191, 36], searching: [125, 211, 252], speaking: [56, 189, 248], success: [34, 197, 94], error: [248, 113, 113] };
 const LABELS = { idle: "IDLE", listening: "LISTENING", thinking: "THINKING", searching: "SEARCHING", speaking: "SPEAKING", success: "DONE", error: "ERROR" };
+const FACE_ROWS = 17, FACE_ASPECT = 2.0;
 const phase = (t, period, frames) => Math.floor(t / period) % frames;
 function blinking(t) { return t % 53 < 2 || t % 131 < 2; }
-function scanRow(face, t) {
-    if (face !== "searching") return " ".repeat(13);
-    const span = 10, step = t % (span * 2), p = step <= span ? step : span * 2 - step;
-    return " ".repeat(p) + "━━━" + " ".repeat(10 - p);
+function eyePair(dx, dy, halfW, halfH, cross = false) {
+    return [[-0.34, halfH[0]], [0.34, halfH[1]]].map(([x, h]) => ({ x: x + dx, y: -0.28 + dy, halfW, halfH: h, cross }));
 }
-function renderFace(face, t) {
-    let eyes = ["o", "o"], mouth = "  ───  ";
-    if (face === "idle" && blinking(t)) eyes = ["-", "-"];
-    if (face === "listening") { eyes = ["O", "O"]; mouth = "   ─   "; }
-    if (face === "thinking") { eyes = phase(t, 6, 2) ? ["O", "o"] : ["o", "O"]; mouth = ["   .   ", "  . .  ", " . . . "][phase(t, 4, 3)]; }
-    if (face === "searching") eyes = ["@", "@"];
-    if (face === "speaking") mouth = ["  ───  ", "  ( )  ", " (   ) ", "  ( )  "][phase(t, 2, 4)];
-    if (face === "success") { eyes = ["^", "^"]; mouth = "  ╰─╯  "; }
-    if (face === "error") { eyes = ["x", "x"]; mouth = "  ╭─╮  "; }
-    return ["╭" + "─".repeat(13) + "╮", `│${scanRow(face, t)}│`, `│   ${eyes[0]}     ${eyes[1]}   │`,
-            `│${scanRow(face, t + 5)}│`, `│   ${mouth}   │`, "╰" + "─".repeat(13) + "╯"].join("\n");
+function faceFeatures(face, t) {
+    const drift = [0.05 * Math.sin(t / 23), 0.02 * Math.sin(t / 37)];
+    switch (face) {
+        case "listening": return { eyes: eyePair(0, -0.02, 0.15, [0.25, 0.25]), mouth: { kind: "slit", y: 0.32, rx: 0.28, dx: 0 } };
+        case "thinking": {
+            const side = phase(t, 15, 2) === 0 ? -1 : 1;
+            return { eyes: eyePair(0.07 * side, -0.06, 0.13, [0.09, 0.23]), mouth: { kind: "slit", y: 0.34, rx: 0.22, dx: 0.18 * side } };
+        }
+        case "searching": return { eyes: eyePair(0.09 * Math.sin(t * 0.25), 0, 0.13, [0.13, 0.13]), mouth: { kind: "slit", y: 0.32, rx: 0.4, dx: 0 }, scan: (t * 0.08) % 2.4 - 1.2 };
+        case "success": return { eyes: eyePair(0, -0.03, 0.14, [0.06, 0.06]), mouth: { kind: "crescent", top: 0.14, rx: 0.72, ry: 0.5 } };
+        case "error": return { eyes: eyePair(0, 0, 0.15, [0.22, 0.22], true), mouth: { kind: "frown", bottom: 0.58, rx: 0.5, ry: 0.28 } };
+        case "speaking": return { eyes: eyePair(drift[0], drift[1], 0.13, [0.21, 0.21]), mouth: { kind: "crescent", top: 0.18, rx: 0.55, ry: [0.07, 0.28, 0.4, 0.2][phase(t, 2, 4)] } };
+        default: {
+            const h = blinking(t) ? 0 : 0.21;
+            return { eyes: eyePair(drift[0], drift[1], 0.13, [h, h]), mouth: { kind: "crescent", top: 0.18, rx: 0.6, ry: 0.23 } };
+        }
+    }
+}
+function inEye(eye, x, y, sx, sy) {
+    const hw = Math.max(eye.halfW, sx * 0.75), hh = Math.max(eye.halfH, sy * 0.5);
+    const dx = x - eye.x, dy = y - eye.y;
+    if (Math.abs(dx) > hw || Math.abs(dy) > hh) return false;
+    if (!eye.cross) return true;
+    const u = dx / hw, v = dy / hh;
+    return Math.abs(u - v) < 0.5 || Math.abs(u + v) < 0.5;
+}
+function inMouth(m, x, y, sy) {
+    const minRy = sy * 1.5;
+    if (m.kind === "crescent") { const ry = Math.max(m.ry, minRy); return y >= m.top && (x / m.rx) ** 2 + ((y - m.top) / ry) ** 2 <= 1; }
+    if (m.kind === "frown") { const ry = Math.max(m.ry, minRy); return y <= m.bottom && (x / m.rx) ** 2 + ((y - m.bottom) / ry) ** 2 <= 1; }
+    return Math.abs(y - m.y) <= sy * 0.5 && Math.abs(x - m.dx) <= m.rx;
+}
+function sphereLight(x, y) {
+    const z = Math.sqrt(Math.max(0, 1 - x * x - y * y));
+    const l = [-0.42, -0.52, 0.74], n = Math.hypot(...l);
+    return 0.22 + 0.78 * Math.max(0, (x * l[0] + y * l[1] + z * l[2]) / n);
+}
+/* Small deterministic hash for glitches (exact bit-compatibility with the terminal is not needed). */
+function hash(a) { a = Math.imul(a ^ (a >>> 16), 0x45d9f3b); a = Math.imul(a ^ (a >>> 16), 0x45d9f3b); return (a ^ (a >>> 16)) >>> 0; }
+function faceGrid(face, t, rows = FACE_ROWS) {
+    const cols = Math.round(rows * FACE_ASPECT), sx = 2 / cols, sy = 2 / rows;
+    const f = faceFeatures(face, t);
+    const at = (r, c) => [(c + 0.5) * sx - 1, (r + 0.5) * sy - 1];
+    const holes = [];
+    for (let r = 0; r < rows; r++) {
+        holes.push([]);
+        for (let c = 0; c < cols; c++) {
+            const [x, y] = at(r, c);
+            holes[r].push(x * x + y * y <= 1 && (f.eyes.some(e => inEye(e, x, y, sx, sy)) || inMouth(f.mouth, x, y, sy)));
+        }
+    }
+    const nearHole = (r, c) => [[0, 1], [0, -1], [1, 0], [-1, 0]].some(([dr, dc]) => holes[r + dr]?.[c + dc]);
+    const grid = [];
+    for (let r = 0; r < rows; r++) {
+        const row = [];
+        for (let c = 0; c < cols; c++) {
+            const [x, y] = at(r, c);
+            if (x * x + y * y > 1 || holes[r][c]) { row.push([" ", 0]); continue; }
+            let light = sphereLight(x, y);
+            if (nearHole(r, c)) light *= 0.6;
+            if (f.scan !== undefined && Math.abs(y - f.scan) <= sy * 0.5) row.push(["1", 1]);
+            else row.push(["0", light]);
+        }
+        grid.push(row);
+    }
+    const glitching = face === "error" ? t % 7 < 2 : t % 211 < 3;
+    if (glitching) {
+        grid.forEach((row, i) => {
+            const roll = hash(t * 131 ^ i);
+            if (roll % (face === "error" ? 5 : 4)) return;
+            const shift = 1 + ((roll >>> 8) % 2);
+            const moved = (roll >>> 16) % 2 ? row.splice(0, shift) : row.splice(-shift);
+            if ((roll >>> 16) % 2) row.push(...moved); else row.unshift(...moved);
+            row.forEach((cell, j) => { if (cell[0] === "0" && hash(roll ^ j) % 3 === 0) cell[0] = "1"; });
+        });
+    }
+    return grid;
+}
+/* Only "0", "1" and spaces are emitted, so building HTML here is safe. */
+function faceHtml(face, t) {
+    const [r, g, b] = RGB[face];
+    return faceGrid(face, t).map(row => {
+        let html = "", run = "", runLevel = null;
+        const flush = () => {
+            if (!run) return;
+            if (runLevel === null) html += run;
+            else { const k = 0.12 + 0.88 * runLevel; html += `<span style="color:rgb(${r * k | 0},${g * k | 0},${b * k | 0})">${run}</span>`; }
+            run = "";
+        };
+        for (const [glyph, light] of row) {
+            const level = glyph === " " ? null : Math.round(Math.min(1, light) * 12) / 12;
+            if (level !== runLevel) flush();
+            runLevel = level; run += glyph;
+        }
+        flush();
+        return html;
+    }).join("\n");
 }
 function currentFace() {
     if (state.flash && state.flash.until > Date.now() && state.flash.face === "error") return "error";
@@ -237,8 +324,7 @@ function flash(face, ms) { state.flash = { face, until: Date.now() + ms }; }
 function seconds(ms) { return ms == null ? "–" : (ms / 1000).toFixed(1) + "s"; }
 function renderSide() {
     const face = currentFace();
-    $("face").textContent = renderFace(face, state.tick);
-    $("face").style.color = COLORS[face];
+    $("face").innerHTML = faceHtml(face, state.tick);
     $("stateLabel").textContent = (state.busy ? "◌ " : "◆ ") + LABELS[face];
     $("stateLabel").style.color = COLORS[face];
     const rows = [];
