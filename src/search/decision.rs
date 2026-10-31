@@ -289,9 +289,7 @@ fn clean_query(message: &str) -> String {
         query.push(' ');
         query.push_str(part);
     }
-    query
-        .trim_end_matches(|c: char| c == '?' || c == '.' || c == '!')
-        .to_string()
+    query.trim_end_matches(['?', '.', '!']).to_string()
 }
 
 #[cfg(test)]

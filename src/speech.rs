@@ -114,7 +114,7 @@ fn find_boundary(text: &str) -> Option<usize> {
             .iter()
             .map(|&(_, c)| c)
             .find(|c| !c.is_whitespace());
-        let Some(next) = next else { return None };
+        let next = next?;
         if c == '.' && !period_ends_sentence(&text[..chars[i].0], next) {
             continue;
         }

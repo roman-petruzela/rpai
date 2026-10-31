@@ -172,7 +172,7 @@ impl App {
 
     fn on_tick(&mut self) {
         self.tick = self.tick.wrapping_add(1);
-        if self.tick % 20 == 0 {
+        if self.tick.is_multiple_of(20) {
             self.resources = system::read();
         }
     }
