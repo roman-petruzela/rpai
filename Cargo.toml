@@ -1,6 +1,10 @@
+[workspace]
+members = ["."]
+resolver = "2"
+
 [package]
 name = "rpai"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Local personal AI assistant powered by Ollama"
 
@@ -14,6 +18,11 @@ futures-util = "0.3"
 async-stream = "0.3"
 rusqlite = { version = "0.32", features = ["bundled"] }
 scraper = "0.29"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full", "test-util"] }
 
 [profile.release]
 lto = true

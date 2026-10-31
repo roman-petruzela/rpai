@@ -1,0 +1,187 @@
+//! Versioned schema migrations tracked with `PRAGMA user_version`.
+//!
+//! Migrations only add tables, columns and indexes. Version 1 is written to be
+//! idempotent so databases created by earlier releases (which never set
+//! `user_version`) are adopted without data changes.
+
+use rusqlite::{Connection, Transaction};
+use std::path::Path;
+
+type Migration = fn(&Transaction<'_>) -> rusqlite::Result<()>;
+
+const MIGRATIONS: &[Migration] = &[baseline, history_status];
+
+pub fn latest_version() -> u32 {
+    MIGRATIONS.len() as u32
+}
+
+pub fn run(connection: &mut Connection, database_path: &str) -> rusqlite::Result<()> {
+    let current: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if current >= latest_version() {
+        return Ok(());
+    }
+
+    if has_user_tables(connection)? {
+        backup(connection, database_path, current)?;
+    }
+
+    for (index, migration) in MIGRATIONS.iter().enumerate().skip(current as usize) {
+        let version = index as u32 + 1;
+        let transaction = connection.transaction()?;
+        migration(&transaction)?;
+        transaction.pragma_update(None, "user_version", version)?;
+        transaction.commit()?;
+        tracing::info!(version, "applied database migration");
+    }
+    Ok(())
+}
+
+fn has_user_tables(connection: &Connection) -> rusqlite::Result<bool> {
+    connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name LIKE 'sector_%')",
+        [],
+        |row| row.get(0),
+    )
+}
+
+/// Writes a consistent copy of the database before changing its schema.
+fn backup(connection: &Connection, database_path: &str, version: u32) -> rusqlite::Result<()> {
+    if database_path == ":memory:" {
+        return Ok(());
+    }
+    let target = format!("{database_path}-backup-v{version}");
+    if Path::new(&target).exists() {
+        tracing::info!(target = %target, "database backup already exists");
+        return Ok(());
+    }
+    connection.execute("VACUUM INTO ?1", [&target])?;
+    tracing::info!(target = %target, "database backed up before migration");
+    Ok(())
+}
+
+fn column_exists(tx: &Transaction<'_>, table: &str, column: &str) -> rusqlite::Result<bool> {
+    let mut statement = tx.prepare(&format!("PRAGMA table_info({table})"))?;
+    let names = statement.query_map([], |row| row.get::<_, String>(1))?;
+    for name in names {
+        if name? == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Version 1: the schema used by earlier releases, including the in-place
+/// upgrade of the first `sector_memory` format.
+fn baseline(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch(
+        "
+        CREATE TABLE IF NOT EXISTS sector_profile (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS sector_projects (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            category TEXT NOT NULL,
+            content TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS sector_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id TEXT NOT NULL,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_history_session_id ON sector_history(session_id, id);
+        CREATE INDEX IF NOT EXISTS idx_projects_category ON sector_projects(category);
+
+        CREATE TABLE IF NOT EXISTS sector_memory (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            memory_key TEXT,
+            category TEXT NOT NULL DEFAULT 'general',
+            content TEXT NOT NULL,
+            embedding_model TEXT NOT NULL,
+            embedding_json TEXT NOT NULL,
+            confidence REAL NOT NULL DEFAULT 0,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+        ",
+    )?;
+
+    if !column_exists(tx, "sector_memory", "memory_key")? {
+        tx.execute("ALTER TABLE sector_memory ADD COLUMN memory_key TEXT", [])?;
+    }
+    if !column_exists(tx, "sector_memory", "confidence")? {
+        tx.execute(
+            "ALTER TABLE sector_memory ADD COLUMN confidence REAL NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
+
+    tx.execute_batch(
+        "
+        UPDATE sector_memory SET memory_key = 'legacy_' || id
+        WHERE memory_key IS NULL OR TRIM(memory_key) = '';
+
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_memory_key ON sector_memory(memory_key);
+        CREATE INDEX IF NOT EXISTS idx_memory_category ON sector_memory(category);
+        CREATE INDEX IF NOT EXISTS idx_memory_model ON sector_memory(embedding_model);
+
+        INSERT OR IGNORE INTO sector_profile (key, value)
+        VALUES ('user_name', 'Admin'), ('preferred_os', 'Arch Linux');
+        ",
+    )
+}
+
+/// Version 2: marks assistant messages that were cut short.
+fn history_status(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    if !column_exists(tx, "sector_history", "status")? {
+        tx.execute(
+            "ALTER TABLE sector_history ADD COLUMN status TEXT NOT NULL DEFAULT 'complete'",
+            [],
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upgrades_legacy_database_without_losing_rows() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE sector_history (id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP);
+                 INSERT INTO sector_history (session_id, role, content) VALUES ('s', 'user', 'hi');
+                 CREATE TABLE sector_memory (id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    category TEXT NOT NULL DEFAULT 'general', content TEXT NOT NULL,
+                    embedding_model TEXT NOT NULL, embedding_json TEXT NOT NULL);
+                 INSERT INTO sector_memory (content, embedding_model, embedding_json)
+                    VALUES ('old', 'm', '[1.0]');",
+            )
+            .unwrap();
+
+        run(&mut connection, ":memory:").unwrap();
+        run(&mut connection, ":memory:").unwrap();
+
+        let status: String = connection
+            .query_row("SELECT status FROM sector_history", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(status, "complete");
+        let key: String = connection
+            .query_row("SELECT memory_key FROM sector_memory", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(key, "legacy_1");
+        let version: u32 = connection
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, latest_version());
+    }
+}

@@ -1,0 +1,262 @@
+//! Auxiliary JSON API: status, history, memory and profile management, plus
+//! shared error handling and optional bearer-token authentication.
+
+use axum::{
+    extract::{Path, Query, Request, State},
+    http::{header::AUTHORIZATION, StatusCode},
+    middleware::Next,
+    response::{IntoResponse, Response},
+    Json,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+use crate::{memory, state::AppState};
+
+#[derive(Debug)]
+pub struct ApiError {
+    status: StatusCode,
+    message: String,
+}
+
+impl ApiError {
+    pub fn new(status: StatusCode, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            message: message.into(),
+        }
+    }
+    pub fn bad_request(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::BAD_REQUEST, message)
+    }
+    pub fn too_large(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::PAYLOAD_TOO_LARGE, message)
+    }
+    pub fn bad_gateway(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::BAD_GATEWAY, message)
+    }
+    pub fn not_found(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::NOT_FOUND, message)
+    }
+    /// Logs the detailed error and returns a generic message to the client.
+    pub fn internal(error: impl std::fmt::Display) -> Self {
+        tracing::error!(%error, "internal error");
+        Self::new(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error.")
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (
+            self.status,
+            Json(serde_json::json!({ "error": self.message })),
+        )
+            .into_response()
+    }
+}
+
+/// Requires `Authorization: Bearer <JARVIS_API_TOKEN>` when a token is set.
+pub async fn require_token(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let Some(expected) = state.config.api_token.as_deref() else {
+        return next.run(request).await;
+    };
+    let provided = request
+        .headers()
+        .get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .unwrap_or("");
+    if constant_time_eq(provided.as_bytes(), expected.as_bytes()) {
+        next.run(request).await
+    } else {
+        ApiError::new(StatusCode::UNAUTHORIZED, "Missing or invalid API token.").into_response()
+    }
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+#[derive(Serialize)]
+pub struct StatusResponse {
+    version: &'static str,
+    ollama: OllamaStatus,
+    model: String,
+    memory_model: String,
+    embedding_model: String,
+    web_search_enabled: bool,
+    memory_auto: bool,
+    active_requests: usize,
+}
+
+#[derive(Serialize)]
+struct OllamaStatus {
+    reachable: bool,
+    version: Option<String>,
+}
+
+pub async fn status(State(state): State<AppState>) -> Json<StatusResponse> {
+    let version = match state.llm.version().await {
+        Ok(version) => Some(version),
+        Err(error) => {
+            tracing::warn!(%error, "Ollama health check failed");
+            None
+        }
+    };
+    let config = &state.config;
+    Json(StatusResponse {
+        version: env!("CARGO_PKG_VERSION"),
+        ollama: OllamaStatus {
+            reachable: version.is_some(),
+            version,
+        },
+        model: config.ollama.chat_model.clone(),
+        memory_model: config.ollama.memory_model.clone(),
+        embedding_model: config.ollama.embedding_model.clone(),
+        web_search_enabled: config.web_search_enabled,
+        memory_auto: config.memory.auto_analysis,
+        active_requests: state.scheduler.active_interactive(),
+    })
+}
+
+#[derive(Deserialize)]
+pub struct HistoryQuery {
+    #[serde(default = "default_session")]
+    session_id: String,
+    #[serde(default = "default_history_limit")]
+    limit: usize,
+}
+
+fn default_session() -> String {
+    "default".to_string()
+}
+
+fn default_history_limit() -> usize {
+    50
+}
+
+pub async fn history(
+    State(state): State<AppState>,
+    Query(query): Query<HistoryQuery>,
+) -> Result<Json<Vec<crate::db::HistoryEntry>>, ApiError> {
+    state
+        .db
+        .recent_history(&query.session_id, query.limit.clamp(1, 200))
+        .await
+        .map(Json)
+        .map_err(ApiError::internal)
+}
+
+pub async fn list_memories(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<memory::MemoryRecord>>, ApiError> {
+    memory::list(&state.db)
+        .await
+        .map(Json)
+        .map_err(ApiError::internal)
+}
+
+pub async fn delete_memory(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    match memory::delete_by_id(&state.db, id).await {
+        Ok(true) => {
+            tracing::info!(memory_id = id, "memory deleted on request");
+            Ok(StatusCode::NO_CONTENT)
+        }
+        Ok(false) => Err(ApiError::not_found("Memory not found.")),
+        Err(error) => Err(ApiError::internal(error)),
+    }
+}
+
+pub async fn get_profile(
+    State(state): State<AppState>,
+) -> Result<Json<BTreeMap<String, String>>, ApiError> {
+    let entries = state.db.load_profile().await.map_err(ApiError::internal)?;
+    Ok(Json(entries.into_iter().collect()))
+}
+
+#[derive(Deserialize)]
+pub struct ProfileValue {
+    value: String,
+}
+
+fn valid_profile_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 64
+        && key
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+pub async fn put_profile(
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+    Json(body): Json<ProfileValue>,
+) -> Result<StatusCode, ApiError> {
+    if !valid_profile_key(&key) {
+        return Err(ApiError::bad_request(
+            "Profile keys use lowercase letters, digits and '_'.",
+        ));
+    }
+    if body.value.trim().is_empty() || body.value.chars().count() > 500 {
+        return Err(ApiError::bad_request(
+            "Profile value must be 1-500 characters.",
+        ));
+    }
+    state
+        .db
+        .set_profile_value(&key, &body.value)
+        .await
+        .map_err(ApiError::internal)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn delete_profile(
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    match state.db.delete_profile_value(&key).await {
+        Ok(true) => Ok(StatusCode::NO_CONTENT),
+        Ok(false) => Err(ApiError::not_found("Profile key not found.")),
+        Err(error) => Err(ApiError::internal(error)),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ProjectNote {
+    category: String,
+    content: String,
+}
+
+pub async fn add_project(
+    State(state): State<AppState>,
+    Json(note): Json<ProjectNote>,
+) -> Result<(StatusCode, Json<serde_json::Value>), ApiError> {
+    if note.category.chars().count() > 64 || note.content.chars().count() > 4000 {
+        return Err(ApiError::bad_request("Project note is too long."));
+    }
+    let id = state
+        .db
+        .save_project(&note.category, &note.content)
+        .await
+        .map_err(|error| ApiError::bad_request(error.to_string()))?;
+    Ok((StatusCode::CREATED, Json(serde_json::json!({ "id": id }))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compares_tokens() {
+        assert!(constant_time_eq(b"abc", b"abc"));
+        assert!(!constant_time_eq(b"abc", b"abd"));
+        assert!(!constant_time_eq(b"abc", b"abcd"));
+    }
+}
