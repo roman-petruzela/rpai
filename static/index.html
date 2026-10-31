@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#080d18">
-    <title>JARVIS — AI Terminal</title>
+    <title>J.A.R.V.I.S.</title>
     <style>
         :root {
             color-scheme: dark;
@@ -13,310 +13,529 @@
             --panel-2: #0c1422;
             --border: #24334a;
             --accent: #38bdf8;
+            --scan: #7dd3fc;
             --text: #e5edf8;
             --muted: #8292a9;
+            --user: #a78bfa;
             --green: #22c55e;
+            --amber: #fbbf24;
             --red: #f87171;
+            --mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Consolas, monospace;
         }
         * { box-sizing: border-box; }
         body {
             margin: 0;
-            min-height: 100vh;
-            padding: 22px;
+            height: 100vh;
+            height: 100dvh;
+            padding: 18px;
             display: flex;
             justify-content: center;
-            background: var(--bg);
+            background: radial-gradient(ellipse at top, #0d1830 0%, var(--bg) 60%);
             color: var(--text);
             font-family: Inter, "Segoe UI", system-ui, sans-serif;
         }
         .app {
             width: 100%;
-            max-width: 1100px;
-            height: calc(100vh - 44px);
-            min-height: 420px;
-            display: flex;
-            flex-direction: column;
-        }
-        header, footer {
-            background: var(--panel);
-            border: 1px solid var(--border);
-        }
-        header {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding: 17px 21px;
-            border-radius: 12px 12px 0 0;
-        }
-        .brand { display: flex; align-items: center; gap: 13px; }
-        .brand-mark {
-            width: 42px;
-            height: 42px;
+            max-width: 1180px;
             display: grid;
-            place-items: center;
-            border-radius: 10px;
-            border: 1px solid #0ea5e9;
-            background: rgba(14,165,233,.12);
-            color: var(--accent);
-            font-size: 22px;
-            font-weight: 800;
+            grid-template-columns: 230px 1fr;
+            grid-template-rows: auto 1fr auto;
+            gap: 12px;
+            min-height: 0;
         }
-        h1 { margin: 0; font-size: 17px; letter-spacing: 3px; }
-        .subtitle { margin-top: 4px; color: var(--muted); font-size: 10px; letter-spacing: 1.5px; }
-        .status { display: flex; align-items: center; gap: 8px; color: var(--green); font-size: 11px; letter-spacing: 1px; }
-        .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px var(--green); }
-        #chat {
-            flex: 1;
-            overflow-y: auto;
-            padding: 24px;
-            background: var(--panel-2);
-            border-left: 1px solid var(--border);
-            border-right: 1px solid var(--border);
-            scroll-behavior: smooth;
-        }
-        .welcome { margin: 70px auto; text-align: center; color: var(--muted); }
-        .welcome h2 { color: var(--accent); letter-spacing: 5px; font-size: 25px; }
-        .welcome p { font-size: 13px; }
-        .message { margin-bottom: 23px; animation: appear .2s ease-out; }
-        @keyframes appear { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }
-        .message-header { margin-bottom: 8px; font-size: 11px; font-weight: 700; letter-spacing: 1.4px; }
-        .user .message-header { color: #a78bfa; }
-        .assistant .message-header { color: var(--accent); }
-        .message-content {
-            padding: 14px 17px;
-            border: 1px solid var(--border);
-            border-radius: 9px;
-            background: var(--panel);
-            white-space: pre-wrap;
-            overflow-wrap: anywhere;
-            line-height: 1.7;
-            font-size: 14px;
-        }
-        .user .message-content { background: #17172b; border-color: #38345b; }
-        .message-content.error { border-color: var(--red); color: #fecaca; }
-        .execution-log { margin: 12px 0 20px; overflow: hidden; border: 1px solid rgba(56,189,248,.25); border-radius: 9px; background: #070e19; }
-        .log-title { display: flex; justify-content: space-between; padding: 11px 14px; color: var(--accent); cursor: pointer; font-size: 11px; font-weight: 700; letter-spacing: 1px; }
-        .log-title:hover { background: rgba(56,189,248,.06); }
-        .log-entries { max-height: 150px; overflow-y: auto; padding: 10px 14px; border-top: 1px solid var(--border); font: 11px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; }
-        .log-entries[hidden] { display: none; }
-        .log-line { margin: 3px 0; color: #91a4bb; overflow-wrap: anywhere; }
-        .log-line::before { content: "> "; color: var(--accent); }
-        .typing { margin: 10px 0; color: var(--muted); font-size: 12px; }
-        footer { padding: 16px; border-radius: 0 0 12px 12px; }
-        .input-row { display: flex; gap: 10px; }
-        input[type="text"] { flex: 1; min-width: 0; padding: 13px 15px; border: 1px solid var(--border); border-radius: 8px; outline: none; background: #080f1c; color: white; font-size: 14px; }
-        input[type="text"]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(56,189,248,.12); }
-        button { border: 0; border-radius: 8px; padding: 0 22px; background: #0284c7; color: white; font-weight: 700; cursor: pointer; }
-        button:hover { background: #0369a1; }
-        button:disabled { opacity: .55; cursor: not-allowed; }
-        .settings { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 12px; color: var(--muted); font-size: 11px; }
-        .settings label { display: flex; align-items: center; gap: 7px; cursor: pointer; }
+        .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; }
+        header { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 18px; }
+        .brand h1 { margin: 0; font-size: 16px; letter-spacing: 4px; color: var(--accent); }
+        .brand .subtitle { margin-top: 3px; color: var(--muted); font-size: 10px; letter-spacing: 1.5px; }
+        .conn { display: flex; align-items: center; gap: 8px; font-size: 11px; letter-spacing: 1px; color: var(--muted); }
+        .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 8px currentColor; color: var(--amber); }
+        .dot.ok { background: var(--green); color: var(--green); }
+        .dot.bad { background: var(--red); color: var(--red); }
+        .header-actions { display: flex; gap: 8px; align-items: center; }
+
+        aside { padding: 16px; display: flex; flex-direction: column; gap: 14px; min-height: 0; }
+        .face { margin: 0; text-align: center; font: 15px/1.25 var(--mono); color: var(--accent); transition: color .3s; white-space: pre; }
+        .state { text-align: center; font: 700 11px var(--mono); letter-spacing: 2px; }
+        .stats { font: 12px/1.8 var(--mono); color: var(--muted); }
+        .stats b { color: var(--text); font-weight: 500; }
+        .toggles { display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: var(--muted); }
+        .toggles label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+        .toggles label.disabled { opacity: .45; cursor: not-allowed; }
         input[type="checkbox"] { accent-color: var(--accent); }
-        @media (max-width: 620px) {
-            body { padding: 8px; }
-            .app { height: calc(100vh - 16px); }
-            header { padding: 13px; }
-            #chat { padding: 15px; }
-            footer { padding: 11px; }
-            button { padding: 0 13px; }
-            .status { font-size: 9px; }
+
+        main#chat { overflow-y: auto; padding: 22px; background: var(--panel-2); min-height: 0; }
+        .welcome { margin: 60px auto; text-align: center; color: var(--muted); }
+        .welcome h2 { color: var(--accent); letter-spacing: 6px; font-size: 24px; font-weight: 600; }
+        .message { margin-bottom: 20px; animation: appear .18s ease-out; }
+        @keyframes appear { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+        .message-header { margin-bottom: 6px; font: 700 11px var(--mono); letter-spacing: 1.5px; display: flex; gap: 10px; align-items: baseline; }
+        .user .message-header { color: var(--user); }
+        .assistant .message-header { color: var(--accent); }
+        .message-header .meta { color: var(--muted); font-weight: 400; letter-spacing: 0; }
+        .content { padding: 12px 16px; border: 1px solid var(--border); border-radius: 9px; background: var(--panel); overflow-wrap: anywhere; line-height: 1.65; font-size: 14.5px; }
+        .user .content { background: #15152a; border-color: #36325a; white-space: pre-wrap; }
+        .content p { margin: 0 0 .7em; } .content p:last-child { margin-bottom: 0; }
+        .content pre { margin: .6em 0; padding: 10px 12px; background: #070d18; border: 1px solid var(--border); border-radius: 7px; overflow-x: auto; font: 13px/1.5 var(--mono); color: var(--scan); }
+        .content code { font-family: var(--mono); font-size: .92em; background: rgba(56,189,248,.1); padding: 1px 5px; border-radius: 4px; }
+        .content pre code { background: none; padding: 0; }
+        .content ul, .content ol { margin: .3em 0 .7em; padding-left: 1.4em; }
+        .content a { color: var(--accent); }
+        .content h3, .content h4 { margin: .6em 0 .3em; font-size: 15px; color: var(--scan); }
+        .content.error { border-color: var(--red); color: #fecaca; }
+        .note { margin-top: 6px; font-size: 12px; color: var(--muted); font-style: italic; }
+        .sources { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
+        .sources a { font-size: 12px; color: var(--scan); text-decoration: none; border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .sources a:hover { border-color: var(--accent); }
+        .typing { color: var(--muted); font: 12px var(--mono); }
+        .typing::after { content: "▍"; animation: blink 1s steps(1) infinite; color: var(--accent); }
+        @keyframes blink { 50% { opacity: 0; } }
+        details.log { margin: 4px 0 0; font: 11px/1.6 var(--mono); color: #91a4bb; }
+        details.log summary { cursor: pointer; color: var(--muted); }
+        details.log div::before { content: "› "; color: var(--accent); }
+
+        footer { grid-column: 2; padding: 12px; }
+        .input-row { display: flex; gap: 10px; }
+        textarea { flex: 1; min-width: 0; resize: none; max-height: 180px; padding: 11px 14px; border: 1px solid var(--border); border-radius: 8px; outline: none; background: #080f1c; color: var(--text); font: 14.5px/1.5 inherit; font-family: inherit; }
+        textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(56,189,248,.12); }
+        button { border: 0; border-radius: 8px; padding: 0 18px; background: #0284c7; color: white; font-weight: 600; cursor: pointer; font-size: 13px; }
+        button:hover { background: #0369a1; }
+        button.secondary { background: transparent; border: 1px solid var(--border); color: var(--muted); padding: 7px 12px; }
+        button.secondary:hover { border-color: var(--accent); color: var(--text); }
+        button.stop { background: #7f1d1d; }
+        button:disabled { opacity: .5; cursor: not-allowed; }
+        .hint { margin-top: 6px; font-size: 11px; color: var(--muted); }
+
+        .toasts { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 20; }
+        .toast { max-width: 360px; padding: 10px 14px; border-radius: 8px; background: #2a1215; border: 1px solid var(--red); color: #fecaca; font-size: 13px; animation: appear .2s ease-out; }
+        .toast.info { background: #0c1a2c; border-color: var(--accent); color: var(--text); }
+
+        dialog { width: min(640px, 92vw); max-height: 80vh; padding: 0; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 12px; }
+        dialog::backdrop { background: rgba(0,0,0,.6); }
+        .dialog-head { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--border); }
+        .dialog-head h3 { margin: 0; font-size: 14px; letter-spacing: 2px; color: var(--accent); }
+        .memory-list { padding: 8px 18px 18px; overflow-y: auto; max-height: calc(80vh - 60px); }
+        .memory { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 13.5px; }
+        .memory .what { flex: 1; } .memory .key { color: var(--muted); font: 11px var(--mono); }
+
+        @media (max-width: 760px) {
+            body { padding: 6px; }
+            .app { grid-template-columns: 1fr; gap: 6px; }
+            aside { flex-direction: row; align-items: center; padding: 8px 12px; }
+            .face { font-size: 9px; } .stats, .toggles .optional { display: none; }
+            .toggles { flex-direction: row; flex-wrap: wrap; }
+            footer { grid-column: 1; }
+            main#chat { padding: 14px; }
+            header { padding: 10px 12px; }
         }
+        @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
     </style>
 </head>
 <body>
 <div class="app">
-    <header>
+    <header class="panel">
         <div class="brand">
-            <div class="brand-mark">J</div>
-            <div>
-                <h1>JARVIS</h1>
-                <div class="subtitle">PERSONAL ARTIFICIAL INTELLIGENCE</div>
-            </div>
+            <h1>J.A.R.V.I.S.</h1>
+            <div class="subtitle">PERSONAL ARTIFICIAL INTELLIGENCE</div>
         </div>
-        <div class="status"><span class="status-dot"></span><span id="statusText">SYSTEM ONLINE</span></div>
+        <div class="header-actions">
+            <div class="conn"><span id="connDot" class="dot"></span><span id="connText">CONNECTING</span></div>
+            <button id="memoryButton" class="secondary" type="button">Memory</button>
+        </div>
     </header>
 
-    <main id="chat" aria-live="polite">
+    <aside class="panel">
+        <pre id="face" class="face" aria-hidden="true"></pre>
+        <div id="stateLabel" class="state">IDLE</div>
+        <div id="stats" class="stats"></div>
+        <div class="toggles">
+            <label><input id="search" type="checkbox" checked> Web search</label>
+            <label id="voiceLabel" class="disabled" title="Text-to-speech is not configured on the server"><input id="voice" type="checkbox" disabled> Voice</label>
+        </div>
+    </aside>
+
+    <main id="chat" class="panel" aria-live="polite">
         <div class="welcome" id="welcome">
             <h2>J.A.R.V.I.S.</h2>
-            <p>System initialized.</p>
-            <p>Waiting for your instructions.</p>
+            <p>Systems online. Awaiting your instructions.</p>
         </div>
     </main>
 
-    <footer>
+    <footer class="panel">
         <div class="input-row">
-            <input id="prompt" type="text" placeholder="Enter a message or command..." autocomplete="off">
+            <textarea id="prompt" rows="1" placeholder="Napište zprávu…" autocomplete="off"></textarea>
             <button id="sendButton" type="button">Send</button>
         </div>
-        <div class="settings">
-            <label><input id="search" type="checkbox"> Enable web search</label>
-            <span>LOCAL AI SYSTEM</span>
-        </div>
+        <div class="hint">Enter to send · Shift+Enter for a new line · Esc to stop</div>
     </footer>
 </div>
+<div class="toasts" id="toasts"></div>
+
+<dialog id="memoryDialog">
+    <div class="dialog-head"><h3>LONG-TERM MEMORY</h3><button class="secondary" id="closeMemory" type="button">Close</button></div>
+    <div class="memory-list" id="memoryList"></div>
+</dialog>
 
 <script>
-    const chat = document.getElementById("chat");
-    const input = document.getElementById("prompt");
-    const sendButton = document.getElementById("sendButton");
-    const statusText = document.getElementById("statusText");
-    let isProcessing = false;
-    const sessionId = "default";
+"use strict";
+const $ = id => document.getElementById(id);
+const chat = $("chat"), input = $("prompt"), sendButton = $("sendButton");
+const SESSION = "default";
+const state = { busy: false, controller: null, face: "idle", flash: null, playing: 0, tick: 0, status: null, lastTokenAt: 0, started: 0, summary: null };
 
-    function scrollToBottom() {
-        chat.scrollTop = chat.scrollHeight;
+/* ---------- API ---------- */
+function authHeaders() {
+    const token = localStorage.getItem("jarvisToken");
+    return token ? { Authorization: `Bearer ${token}` } : {};
+}
+async function api(path, options = {}) {
+    const response = await fetch(`/api/${path}`, { ...options, headers: { ...authHeaders(), ...(options.headers || {}) } });
+    if (response.status === 401) {
+        const token = prompt("This J.A.R.V.I.S. server requires an API token:");
+        if (token) { localStorage.setItem("jarvisToken", token.trim()); return api(path, options); }
     }
-
-    function createMessage(type, label, initialText = "") {
-        const wrapper = document.createElement("section");
-        wrapper.className = `message ${type}`;
-        const header = document.createElement("div");
-        header.className = "message-header";
-        header.textContent = label;
-        const content = document.createElement("div");
-        content.className = "message-content";
-        content.textContent = initialText;
-        wrapper.append(header, content);
-        chat.appendChild(wrapper);
-        scrollToBottom();
-        return content;
+    if (!response.ok) {
+        let message = `HTTP ${response.status}`;
+        try { message = (await response.json()).error || message; } catch { /* not JSON */ }
+        throw new Error(message);
     }
+    return response;
+}
 
-    function createLog() {
-        const wrapper = document.createElement("section");
-        wrapper.className = "execution-log";
-        const title = document.createElement("div");
-        title.className = "log-title";
-        const label = document.createElement("span");
-        label.textContent = "JARVIS EXECUTION PROCESS";
-        const arrow = document.createElement("span");
-        arrow.textContent = "▼";
-        const entries = document.createElement("div");
-        entries.className = "log-entries";
-        title.append(label, arrow);
-        title.addEventListener("click", () => {
-            entries.hidden = !entries.hidden;
-            arrow.textContent = entries.hidden ? "▶" : "▼";
+/* ---------- Face (same frames as the terminal client) ---------- */
+const COLORS = { idle: "var(--accent)", listening: "var(--user)", thinking: "var(--amber)", searching: "var(--scan)", speaking: "var(--accent)", success: "var(--green)", error: "var(--red)" };
+const LABELS = { idle: "IDLE", listening: "LISTENING", thinking: "THINKING", searching: "SEARCHING", speaking: "SPEAKING", success: "DONE", error: "ERROR" };
+const phase = (t, period, frames) => Math.floor(t / period) % frames;
+function blinking(t) { return t % 53 < 2 || t % 131 < 2; }
+function scanRow(face, t) {
+    if (face !== "searching") return " ".repeat(13);
+    const span = 10, step = t % (span * 2), p = step <= span ? step : span * 2 - step;
+    return " ".repeat(p) + "━━━" + " ".repeat(10 - p);
+}
+function renderFace(face, t) {
+    let eyes = ["o", "o"], mouth = "  ───  ";
+    if (face === "idle" && blinking(t)) eyes = ["-", "-"];
+    if (face === "listening") { eyes = ["O", "O"]; mouth = "   ─   "; }
+    if (face === "thinking") { eyes = phase(t, 6, 2) ? ["O", "o"] : ["o", "O"]; mouth = ["   .   ", "  . .  ", " . . . "][phase(t, 4, 3)]; }
+    if (face === "searching") eyes = ["@", "@"];
+    if (face === "speaking") mouth = ["  ───  ", "  ( )  ", " (   ) ", "  ( )  "][phase(t, 2, 4)];
+    if (face === "success") { eyes = ["^", "^"]; mouth = "  ╰─╯  "; }
+    if (face === "error") { eyes = ["x", "x"]; mouth = "  ╭─╮  "; }
+    return ["╭" + "─".repeat(13) + "╮", `│${scanRow(face, t)}│`, `│   ${eyes[0]}     ${eyes[1]}   │`,
+            `│${scanRow(face, t + 5)}│`, `│   ${mouth}   │`, "╰" + "─".repeat(13) + "╯"].join("\n");
+}
+function currentFace() {
+    if (state.flash && state.flash.until > Date.now() && state.flash.face === "error") return "error";
+    if (state.playing > 0) return "speaking";
+    if (state.flash && state.flash.until > Date.now()) return state.flash.face;
+    if (state.busy) {
+        if (!$("voice").checked && Date.now() - state.lastTokenAt < 400) return "speaking";
+        return state.face === "searching" ? "searching" : "thinking";
+    }
+    return input.value.trim() ? "listening" : "idle";
+}
+function flash(face, ms) { state.flash = { face, until: Date.now() + ms }; }
+function seconds(ms) { return ms == null ? "–" : (ms / 1000).toFixed(1) + "s"; }
+function renderSide() {
+    const face = currentFace();
+    $("face").textContent = renderFace(face, state.tick);
+    $("face").style.color = COLORS[face];
+    $("stateLabel").textContent = (state.busy ? "◌ " : "◆ ") + LABELS[face];
+    $("stateLabel").style.color = COLORS[face];
+    const rows = [];
+    if (state.busy) rows.push(["Elapsed", seconds(Date.now() - state.started)]);
+    else if (state.summary) {
+        const s = state.summary;
+        rows.push(["Last", seconds(s.timings.total_ms)], ["1st tok", seconds(s.timings.first_token_ms)],
+                  ["Speed", s.tokens_per_second ? s.tokens_per_second.toFixed(2) + " tok/s" : "–"]);
+        if (s.metrics) rows.push(["Tokens", `${s.metrics.prompt_eval_count ?? 0} → ${s.metrics.eval_count ?? 0}`]);
+    }
+    if (state.status) rows.push(["Model", state.status.model]);
+    const stats = $("stats");
+    stats.replaceChildren(...rows.map(([k, v]) => { const d = document.createElement("div"); d.append(k.padEnd(8, " ")); const b = document.createElement("b"); b.textContent = v; d.append(b); return d; }));
+}
+setInterval(() => { state.tick++; renderSide(); }, 100);
+
+/* ---------- Safe Markdown (escape first, then a small subset) ---------- */
+function escapeHtml(text) { return text.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+function inline(text) {
+    return escapeHtml(text)
+        .replace(/`([^`]+)`/g, "<code>$1</code>")
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>")
+        .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+}
+function renderMarkdown(source) {
+    const out = []; let list = null, para = [];
+    const flushPara = () => { if (para.length) { out.push(`<p>${para.map(inline).join("<br>")}</p>`); para = []; } };
+    const flushList = () => { if (list) { out.push(`<${list.tag}>${list.items.map(i => `<li>${inline(i)}</li>`).join("")}</${list.tag}>`); list = null; } };
+    const lines = source.split("\n");
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (/^\s*(```|~~~)/.test(line)) {
+            flushPara(); flushList();
+            const code = [];
+            while (++i < lines.length && !/^\s*(```|~~~)/.test(lines[i])) code.push(lines[i]);
+            out.push(`<pre><code>${escapeHtml(code.join("\n"))}</code></pre>`);
+            continue;
+        }
+        const heading = line.match(/^#{1,6}\s+(.*)/);
+        const bullet = line.match(/^\s*[-*+]\s+(.*)/);
+        const numbered = line.match(/^\s*\d+[.)]\s+(.*)/);
+        if (heading) { flushPara(); flushList(); out.push(`<h4>${inline(heading[1])}</h4>`); }
+        else if (bullet || numbered) {
+            flushPara();
+            const tag = bullet ? "ul" : "ol";
+            if (!list || list.tag !== tag) { flushList(); list = { tag, items: [] }; }
+            list.items.push((bullet || numbered)[1]);
+        } else if (!line.trim()) { flushPara(); flushList(); }
+        else { flushList(); para.push(line); }
+    }
+    flushPara(); flushList();
+    return out.join("");
+}
+
+/* ---------- Conversation ---------- */
+function scrollToBottom(force = false) {
+    const nearBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 140;
+    if (force || nearBottom) chat.scrollTop = chat.scrollHeight;
+}
+function addMessage(role, text = "", meta = "") {
+    $("welcome")?.remove();
+    const wrapper = document.createElement("section");
+    wrapper.className = `message ${role}`;
+    const header = document.createElement("div");
+    header.className = "message-header";
+    header.textContent = role === "user" ? "YOU" : "JARVIS";
+    const metaEl = document.createElement("span");
+    metaEl.className = "meta"; metaEl.textContent = meta;
+    header.append(metaEl);
+    const content = document.createElement("div");
+    content.className = "content";
+    if (role === "user") content.textContent = text; else content.innerHTML = renderMarkdown(text);
+    wrapper.append(header, content);
+    chat.appendChild(wrapper);
+    scrollToBottom(true);
+    return { wrapper, content, meta: metaEl };
+}
+function addNote(wrapper, text) { const n = document.createElement("div"); n.className = "note"; n.textContent = text; wrapper.append(n); }
+function toast(message, kind = "error") {
+    const t = document.createElement("div");
+    t.className = `toast ${kind}`; t.textContent = message;
+    $("toasts").append(t);
+    setTimeout(() => t.remove(), 6000);
+}
+
+/* ---------- Voice: fetch in order, play sequentially ---------- */
+const speech = { queue: [], running: false, generation: 0, current: null };
+function speak(sentence) {
+    if (!$("voice").checked) return;
+    const generation = speech.generation;
+    speech.queue.push(api("tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: sentence }) })
+        .then(r => r.blob()).catch(error => { if (generation === speech.generation) toast(`Voice: ${error.message}`); return null; }));
+    if (!speech.running) playQueue(generation);
+}
+async function playQueue(generation) {
+    speech.running = true;
+    while (speech.queue.length && generation === speech.generation) {
+        const blob = await speech.queue.shift();
+        if (!blob || generation !== speech.generation) continue;
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        speech.current = audio;
+        state.playing++;
+        try { await new Promise((resolve, reject) => { audio.onended = resolve; audio.onerror = () => reject(new Error("playback failed")); audio.play().catch(reject); }); }
+        catch (error) { toast(`Voice: ${error.message}`); }
+        finally { state.playing = Math.max(0, state.playing - 1); URL.revokeObjectURL(url); speech.current = null; }
+    }
+    speech.running = false;
+}
+function stopSpeaking() {
+    speech.generation++; speech.queue = [];
+    if (speech.current) { speech.current.pause(); speech.current = null; }
+    state.playing = 0; speech.running = false;
+}
+
+/* ---------- Streaming chat ---------- */
+function handleEvent(name, data, ctx) {
+    switch (name) {
+        case "message":
+            ctx.text += data; state.lastTokenAt = Date.now();
+            ctx.typing?.remove(); ctx.typing = null;
+            ctx.msg.content.innerHTML = renderMarkdown(ctx.text);
+            scrollToBottom();
+            break;
+        case "status": try { state.face = JSON.parse(data).state; } catch { /* ignore */ } break;
+        case "log": { const line = document.createElement("div"); line.textContent = data; ctx.log.append(line); break; }
+        case "sources": try { ctx.sources = JSON.parse(data); } catch { /* ignore */ } break;
+        case "speech": speak(data); break;
+        case "error": ctx.error = data; break;
+        case "done": try { ctx.summary = JSON.parse(data); } catch { /* ignore */ } break;
+    }
+}
+function parseBlock(block, ctx) {
+    let name = "message"; const data = [];
+    for (const line of block.split(/\r?\n/)) {
+        if (line.startsWith("event:")) name = line.slice(6).trim();
+        else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+    }
+    if (data.length) handleEvent(name, data.join("\n"), ctx);
+}
+function setBusy(busy) {
+    state.busy = busy;
+    sendButton.textContent = busy ? "Stop" : "Send";
+    sendButton.classList.toggle("stop", busy);
+    if (!busy) input.focus();
+}
+async function send() {
+    if (state.busy) { state.controller?.abort(); return; }
+    const message = input.value.trim();
+    if (!message) return;
+    input.value = ""; autosize();
+    stopSpeaking();
+    addMessage("user", message);
+    const msg = addMessage("assistant");
+    const typing = document.createElement("div"); typing.className = "typing"; typing.textContent = "processing";
+    msg.content.append(typing);
+    const details = document.createElement("details"); details.className = "log";
+    const summaryEl = document.createElement("summary"); summaryEl.textContent = "process log";
+    const log = document.createElement("div"); details.append(summaryEl, log);
+    const ctx = { msg, typing, log, text: "", sources: [], error: null, summary: null };
+
+    state.controller = new AbortController(); state.started = Date.now(); state.face = "thinking";
+    setBusy(true);
+    try {
+        const response = await api("chat/stream", {
+            method: "POST", signal: state.controller.signal, headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ message, session_id: SESSION, use_search: $("search").checked, speak: $("voice").checked })
         });
-        wrapper.append(title, entries);
-        chat.appendChild(wrapper);
-        return entries;
-    }
-
-    function addLog(container, text) {
-        const line = document.createElement("div");
-        line.className = "log-line";
-        line.textContent = text;
-        container.appendChild(line);
-        container.scrollTop = container.scrollHeight;
-        scrollToBottom();
-    }
-
-    function processSseBlock(block, state) {
-        let eventName = "message";
-        const data = [];
-        for (const line of block.split(/\r?\n/)) {
-            if (line.startsWith("event:")) eventName = line.slice(6).trim();
-            else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
-        }
-        if (data.length === 0) return;
-        const payload = data.join("\n");
-        if (eventName === "log") addLog(state.log, payload);
-        else if (eventName === "message") {
-            state.response.textContent += payload;
-            scrollToBottom();
-        } else if (eventName === "error") {
-            state.response.textContent += (state.response.textContent ? "\n\n" : "") + payload;
-            state.response.classList.add("error");
-            scrollToBottom();
-        }
-    }
-
-    async function send() {
-        const message = input.value.trim();
-        if (!message || isProcessing) return;
-
-        const welcome = document.getElementById("welcome");
-        if (welcome) welcome.remove();
-
-        input.value = "";
-        createMessage("user", "YOU", message);
-        const log = createLog();
-        const response = createMessage("assistant", "JARVIS");
-        const typing = document.createElement("div");
-        typing.className = "typing";
-        typing.textContent = "JARVIS is processing your request...";
-        chat.appendChild(typing);
-
-        isProcessing = true;
-        sendButton.disabled = true;
-        input.disabled = true;
-        sendButton.textContent = "Working...";
-        statusText.textContent = "PROCESSING";
-
-        try {
-            const httpResponse = await fetch("/api/chat/stream", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    message,
-                    session_id: sessionId,
-                    use_search: document.getElementById("search").checked
-                })
-            });
-
-            if (!httpResponse.ok) {
-                const body = await httpResponse.text();
-                throw new Error(`HTTP ${httpResponse.status}: ${body}`);
+        const reader = response.body.getReader(), decoder = new TextDecoder();
+        let buffer = "";
+        while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            let match;
+            while ((match = /\r?\n\r?\n/.exec(buffer)) !== null) {
+                parseBlock(buffer.slice(0, match.index), ctx);
+                buffer = buffer.slice(match.index + match[0].length);
             }
-            if (!httpResponse.body) throw new Error("Streaming response is unavailable.");
-
-            const reader = httpResponse.body.getReader();
-            const decoder = new TextDecoder();
-            const state = { log, response };
-            let buffer = "";
-
-            while (true) {
-                const { value, done } = await reader.read();
-                if (done) break;
-                buffer += decoder.decode(value, { stream: true });
-
-                let separator;
-                while ((separator = /\r?\n\r?\n/.exec(buffer)) !== null) {
-                    const block = buffer.slice(0, separator.index);
-                    buffer = buffer.slice(separator.index + separator[0].length);
-                    processSseBlock(block, state);
-                }
-            }
-
-            buffer += decoder.decode();
-            if (buffer.trim()) processSseBlock(buffer, state);
-            if (!response.textContent.trim()) response.textContent = "The server returned an empty response.";
-        } catch (error) {
-            response.textContent += (response.textContent ? "\n\n" : "") + `Connection error: ${error.message}`;
-            response.classList.add("error");
-            addLog(log, `ERROR: ${error.message}`);
-        } finally {
-            typing.remove();
-            isProcessing = false;
-            sendButton.disabled = false;
-            input.disabled = false;
-            sendButton.textContent = "Send";
-            statusText.textContent = "SYSTEM ONLINE";
-            input.focus();
-            scrollToBottom();
         }
+        buffer += decoder.decode();
+        if (buffer.trim()) parseBlock(buffer, ctx);
+    } catch (error) {
+        if (error.name === "AbortError") { ctx.cancelled = true; stopSpeaking(); }
+        else ctx.error = ctx.error || `Connection error: ${error.message}`;
+    } finally {
+        finishMessage(ctx);
+        setBusy(false);
     }
+}
+function finishMessage(ctx) {
+    ctx.typing?.remove();
+    const { msg } = ctx;
+    if (!ctx.text.trim()) {
+        msg.content.classList.add("error");
+        msg.content.textContent = ctx.cancelled ? "Cancelled." : (ctx.error || "The server returned an empty response.");
+    }
+    if (ctx.error) { toast(ctx.error); flash("error", 4000); }
+    const s = ctx.summary;
+    if (s) {
+        state.summary = s;
+        const tps = s.tokens_per_second ? ` · ${s.tokens_per_second.toFixed(2)} tok/s` : "";
+        msg.meta.textContent = `${seconds(s.timings.total_ms)}${tps}`;
+        if (s.status === "complete") flash("success", 1800);
+        else if (ctx.text.trim()) addNote(msg.wrapper, "(response interrupted — partial answer saved)");
+    } else if (ctx.cancelled && ctx.text.trim()) addNote(msg.wrapper, "(stopped)");
+    if (ctx.sources.length) {
+        const box = document.createElement("div"); box.className = "sources";
+        ctx.sources.forEach((source, i) => {
+            if (!/^https?:\/\//.test(source.url)) return;
+            const a = document.createElement("a");
+            a.href = source.url; a.target = "_blank"; a.rel = "noopener noreferrer";
+            a.textContent = `[${i + 1}] ${source.title}`; a.title = source.url;
+            box.append(a);
+        });
+        msg.wrapper.append(box);
+    }
+    if (ctx.log.childElementCount) msg.wrapper.append(ctx.log.parentElement);
+    scrollToBottom();
+}
 
-    sendButton.addEventListener("click", send);
-    input.addEventListener("keydown", event => {
-        if (event.key === "Enter") {
-            event.preventDefault();
-            send();
+/* ---------- Status, history, memory ---------- */
+async function refreshStatus() {
+    const dot = $("connDot"), text = $("connText");
+    try {
+        const status = await (await api("status")).json();
+        state.status = status;
+        dot.className = "dot " + (status.ollama.reachable ? "ok" : "");
+        text.textContent = status.ollama.reachable ? "ONLINE" : "OLLAMA OFFLINE";
+        const voiceOk = status.tts_enabled && status.tts_reachable !== false;
+        $("voice").disabled = !voiceOk;
+        $("voiceLabel").classList.toggle("disabled", !voiceOk);
+        $("voiceLabel").title = !status.tts_enabled ? "Text-to-speech is not configured on the server"
+            : status.tts_reachable === false ? "The Piper TTS service is not reachable" : "";
+        if (!voiceOk) $("voice").checked = false;
+        $("search").disabled = !status.web_search_enabled;
+        if (!status.web_search_enabled) $("search").checked = false;
+    } catch (error) {
+        state.status = null;
+        dot.className = "dot bad"; text.textContent = "SERVER OFFLINE";
+    }
+}
+async function loadHistory() {
+    try {
+        const entries = await (await api(`history?session_id=${SESSION}&limit=30`)).json();
+        for (const entry of entries) {
+            if (entry.role !== "user" && entry.role !== "assistant") continue;
+            const m = addMessage(entry.role, entry.content);
+            if (entry.status === "interrupted") addNote(m.wrapper, "(interrupted)");
         }
-    });
-    input.focus();
+    } catch (error) { toast(`History unavailable: ${error.message}`); }
+}
+async function openMemory() {
+    const list = $("memoryList");
+    list.textContent = "Loading…";
+    $("memoryDialog").showModal();
+    try {
+        const memories = await (await api("memories")).json();
+        list.replaceChildren();
+        if (!memories.length) { list.textContent = "No memories stored yet."; return; }
+        for (const memory of memories) {
+            const row = document.createElement("div"); row.className = "memory";
+            const what = document.createElement("div"); what.className = "what";
+            const key = document.createElement("div"); key.className = "key";
+            key.textContent = `${memory.category} · ${memory.key} · ${memory.updated_at}`;
+            what.append(document.createTextNode(memory.content), key);
+            const del = document.createElement("button"); del.className = "secondary"; del.textContent = "Forget";
+            del.onclick = async () => {
+                try { await api(`memories/${memory.id}`, { method: "DELETE" }); row.remove(); toast("Memory deleted.", "info"); }
+                catch (error) { toast(error.message); }
+            };
+            row.append(what, del); list.append(row);
+        }
+    } catch (error) { list.textContent = `Unavailable: ${error.message}`; }
+}
+
+/* ---------- Wiring ---------- */
+function autosize() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 180) + "px"; }
+input.addEventListener("input", autosize);
+input.addEventListener("keydown", event => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); send(); }
+});
+document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !$("memoryDialog").open) { if (state.busy) state.controller?.abort(); stopSpeaking(); }
+});
+sendButton.addEventListener("click", send);
+$("memoryButton").addEventListener("click", openMemory);
+$("closeMemory").addEventListener("click", () => $("memoryDialog").close());
+for (const id of ["search", "voice"]) {
+    const saved = localStorage.getItem(`jarvis.${id}`);
+    if (saved !== null) $(id).checked = saved === "true";
+    $(id).addEventListener("change", () => { localStorage.setItem(`jarvis.${id}`, $(id).checked); if (id === "voice" && !$(id).checked) stopSpeaking(); });
+}
+refreshStatus(); setInterval(refreshStatus, 15000);
+loadHistory();
+input.focus();
 </script>
 </body>
 </html>
