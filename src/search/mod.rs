@@ -4,4 +4,4 @@ mod decision;
 mod duckduckgo;
 
 pub use decision::{decide, SearchDecision};
-pub use duckduckgo::{search, SearchResult};
+pub use duckduckgo::search;

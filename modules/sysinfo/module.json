@@ -1,0 +1,10 @@
+{
+  "name": "sysinfo",
+  "version": "1.0.0",
+  "description": "Adds live device readings (temperature, load, memory, battery) when the user asks about the computer.",
+  "kind": "process",
+  "command": ["python3", "-I", "module.py"],
+  "capabilities": ["context"],
+  "timeout_ms": 5000,
+  "sandbox": { "network": false, "sysfs": true }
+}

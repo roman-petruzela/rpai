@@ -1,9 +1,9 @@
-//! `POST /api/tts`: proxies sentence synthesis to a persistent Piper HTTP
-//! server. Clients fetch one sentence at a time and queue the audio, so
-//! speech can start while the answer is still being generated.
+//! `POST /api/tts`: synthesizes one sentence through the enabled speech
+//! module (the built-in `voice` module talks to a Piper HTTP server).
+//! Clients fetch one sentence at a time and queue the audio, so speech can
+//! start while the answer is still being generated.
 
 use axum::{
-    body::Bytes,
     extract::State,
     http::{
         header::{CACHE_CONTROL, CONTENT_TYPE},
@@ -13,12 +13,10 @@ use axum::{
     Json,
 };
 use serde::Deserialize;
-use std::time::Duration;
 
 use crate::{api::ApiError, speech, state::AppState};
 
 const MAX_TTS_CHARS: usize = 600;
-const HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Deserialize)]
 pub struct TtsRequest {
@@ -29,10 +27,10 @@ pub async fn synthesize(
     State(state): State<AppState>,
     Json(request): Json<TtsRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let Some(tts) = &state.config.tts else {
+    let Some(module) = state.modules.speech() else {
         return Err(ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
-            "Text-to-speech is not configured (set JARVIS_TTS_URL).",
+            "No speech module is enabled (set JARVIS_TTS_URL or enable a speech module).",
         ));
     };
 
@@ -48,49 +46,26 @@ pub async fn synthesize(
         ));
     }
 
-    // One synthesis at a time: Piper shares the CPU with the language model.
+    // One synthesis at a time: speech shares the CPU with the language model.
     let _permit = state
         .tts_permits
         .acquire()
         .await
         .map_err(ApiError::internal)?;
-
-    let mut body = serde_json::json!({ "text": text });
-    if let Some(voice) = &tts.voice {
-        body["voice"] = serde_json::Value::String(voice.clone());
-    }
     let started = std::time::Instant::now();
-    let response = state
-        .http
-        .post(tts.synthesize_url())
-        .timeout(tts.timeout)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|error| {
-            tracing::warn!(%error, "TTS request failed");
-            ApiError::bad_gateway("The speech service is unavailable.")
-        })?;
-
-    let status = response.status();
-    if !status.is_success() {
-        tracing::warn!(status = status.as_u16(), "TTS service returned an error");
-        return Err(ApiError::bad_gateway(
-            "The speech service returned an error.",
-        ));
-    }
-    let audio: Bytes = response.bytes().await.map_err(|error| {
-        tracing::warn!(%error, "TTS response could not be read");
-        ApiError::bad_gateway("The speech service response was incomplete.")
+    let audio = module.synthesize(&text).await.map_err(|error| {
+        tracing::warn!(module = %module.info().name, %error, "speech synthesis failed");
+        ApiError::bad_gateway("The speech service is unavailable.")
     })?;
     if !audio.starts_with(b"RIFF") {
-        tracing::warn!(bytes = audio.len(), "TTS service did not return WAV audio");
+        tracing::warn!(module = %module.info().name, bytes = audio.len(), "speech module did not return WAV audio");
         return Err(ApiError::bad_gateway(
             "The speech service returned unexpected data.",
         ));
     }
 
     tracing::info!(
+        module = %module.info().name,
         text_chars = text.chars().count(),
         audio_bytes = audio.len(),
         elapsed_ms = started.elapsed().as_millis(),
@@ -102,14 +77,8 @@ pub async fn synthesize(
     ))
 }
 
-/// Whether the configured Piper server answers. `None` when TTS is off.
+/// Whether the enabled speech module's backend answers. `None` when there
+/// is no speech module or it cannot tell.
 pub async fn reachable(state: &AppState) -> Option<bool> {
-    let tts = state.config.tts.as_ref()?;
-    let result = state
-        .http
-        .get(format!("{}/voices", tts.base_url))
-        .timeout(HEALTH_TIMEOUT)
-        .send()
-        .await;
-    Some(result.is_ok_and(|response| response.status().is_success()))
+    state.modules.speech()?.speech_ready().await
 }

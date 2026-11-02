@@ -9,7 +9,7 @@ use std::path::Path;
 
 type Migration = fn(&Transaction<'_>) -> rusqlite::Result<()>;
 
-const MIGRATIONS: &[Migration] = &[baseline, history_status];
+const MIGRATIONS: &[Migration] = &[baseline, history_status, module_settings];
 
 pub fn latest_version() -> u32 {
     MIGRATIONS.len() as u32
@@ -145,6 +145,17 @@ fn history_status(tx: &Transaction<'_>) -> rusqlite::Result<()> {
         )?;
     }
     Ok(())
+}
+
+/// Version 3: the user's enable/disable choices for modules.
+fn module_settings(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS module_settings (
+            name TEXT PRIMARY KEY,
+            enabled INTEGER NOT NULL,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );",
+    )
 }
 
 #[cfg(test)]

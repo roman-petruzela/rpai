@@ -8,6 +8,7 @@ use crate::{
     db::Db,
     llm::{LlmScheduler, OllamaClient},
     memory::MemoryQueue,
+    modules::{builtin::BuiltinEnv, Governor, ProcessRuntime, Registry, RegistryOptions},
 };
 
 #[derive(Clone)]
@@ -17,13 +18,13 @@ pub struct AppState {
     pub llm: OllamaClient,
     pub scheduler: Arc<LlmScheduler>,
     pub memory: MemoryQueue,
-    /// Shared client for search and other outbound HTTP.
-    pub http: reqwest::Client,
+    pub modules: Arc<Registry>,
+    pub governor: Governor,
     pub tts_permits: Arc<Semaphore>,
 }
 
 impl AppState {
-    pub fn new(config: Config, db: Db) -> Result<Self, reqwest::Error> {
+    pub async fn new(config: Config, db: Db) -> Result<Self, reqwest::Error> {
         // One connection pool for everything. There is deliberately no total
         // timeout: long generations are bounded by the idle (read) timeout,
         // and short requests set their own per-request timeout.
@@ -34,11 +35,33 @@ impl AppState {
 
         let llm = OllamaClient::new(http.clone(), config.ollama.clone());
         let scheduler = Arc::new(LlmScheduler::new(config.ollama.concurrency));
+
+        let modules = Arc::new(
+            Registry::load(
+                db.clone(),
+                RegistryOptions {
+                    modules_dir: config.modules.dir.clone(),
+                    runtime: ProcessRuntime {
+                        data_root: config.modules.data_dir.clone(),
+                        allow_unsandboxed: config.modules.allow_unsandboxed,
+                    },
+                    builtin: BuiltinEnv {
+                        http: http.clone(),
+                        web_search_enabled: config.web_search_enabled,
+                        tts: config.tts.clone(),
+                    },
+                },
+            )
+            .await,
+        );
+        let governor = Governor::start(modules.clone(), config.modules.governor_interval);
+
         let memory = if config.memory.auto_analysis {
             MemoryQueue::start(
                 db.clone(),
                 llm.clone(),
                 scheduler.clone(),
+                governor.clone(),
                 config.memory.queue_capacity,
                 config.memory.idle_delay,
             )
@@ -52,7 +75,8 @@ impl AppState {
             llm,
             scheduler,
             memory,
-            http,
+            modules,
+            governor,
             tts_permits: Arc::new(Semaphore::new(1)),
         })
     }

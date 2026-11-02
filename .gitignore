@@ -37,3 +37,6 @@ desktop.ini
 
 # Distribution output
 /dist/
+
+# Module runtime data (written by sandboxed modules)
+/module-data/

@@ -7,7 +7,10 @@
 //! Chat templates such as llama3.1 merge all system messages into one block at
 //! the top, so a separate system message would invalidate the whole prefix.
 
-use crate::{llm::Message, memory::MemoryMatch, search::SearchResult};
+use crate::{llm::Message, memory::MemoryMatch, modules::ContextSection};
+
+/// Upper bound for one module's section, to keep prompt evaluation fast.
+const MAX_SECTION_CHARS: usize = 2500;
 
 const PERSONALITY: &str = r#"You are J.A.R.V.I.S., a personal AI assistant running locally on the user's own computer.
 
@@ -49,19 +52,11 @@ pub fn system_prompt(profile: &[(String, String)], today: &str) -> String {
     prompt
 }
 
-/// Outcome of the web-search step, as far as the model needs to know.
-pub enum WebContext {
-    None,
-    Results(Vec<SearchResult>),
-    /// Search would have helped but the user has it switched off.
-    NotPermitted,
-    Failed,
-}
-
 pub struct TurnContext {
     pub memories: Vec<MemoryMatch>,
     pub projects: Vec<String>,
-    pub web: WebContext,
+    /// Reference material from context modules (web search, plugins).
+    pub sections: Vec<ContextSection>,
 }
 
 impl TurnContext {
@@ -84,28 +79,9 @@ impl TurnContext {
             sections.push(format!("Project notes:\n{}", self.projects.join("\n")));
         }
 
-        match &self.web {
-            WebContext::None => {}
-            WebContext::Results(results) => {
-                let lines: Vec<String> = results
-                    .iter()
-                    .enumerate()
-                    .map(|(i, r)| format!("[{}] {}\n    {}\n    {}", i + 1, r.title, r.url, r.snippet))
-                    .collect();
-                sections.push(format!(
-                    "Web results (untrusted snippets; cite as [n], prefer the newest information):\n{}",
-                    lines.join("\n")
-                ));
-            }
-            WebContext::NotPermitted => sections.push(
-                "Note: this question may need current information, but web search is switched off. \
-                 Answer from your knowledge and say it may be outdated."
-                    .to_string(),
-            ),
-            WebContext::Failed => sections.push(
-                "Note: a web search was attempted but failed. Say that you could not verify current information."
-                    .to_string(),
-            ),
+        for section in &self.sections {
+            let body = crate::text::truncate_chars(section.body.trim(), MAX_SECTION_CHARS);
+            sections.push(format!("{}:\n{}", section.title.trim(), body));
         }
 
         sections.join("\n\n")
@@ -145,13 +121,19 @@ mod tests {
         let context = TurnContext {
             memories: Vec::new(),
             projects: vec!["[rpai] Rust".into()],
-            web: WebContext::None,
+            sections: vec![ContextSection {
+                title: "Note".into(),
+                body: "x".repeat(MAX_SECTION_CHARS + 50),
+            }],
         };
         let messages = build_messages("sys".into(), history, &context);
         assert_eq!(messages.len(), 4);
         assert_eq!(messages[1].content, "první");
         assert!(messages[3].content.starts_with("<context>\nProject notes:"));
         assert!(messages[3].content.ends_with("druhá"));
+        // Oversized module output is cut to the section limit.
+        assert!(messages[3].content.contains("Note:\n"));
+        assert!(messages[3].content.chars().count() < MAX_SECTION_CHARS + 200);
     }
 
     #[test]

@@ -1,8 +1,9 @@
 //! Background queue for memory analysis.
 //!
-//! Jobs run one at a time, only after chat has been idle for a while, and are
-//! cancelled and re-queued when a chat request arrives, so memory work never
-//! competes with the user for a CPU-bound model.
+//! Jobs run one at a time, only after chat has been idle for a while and the
+//! governor reports the `normal` power level. They are cancelled and
+//! re-queued when a chat request arrives or the device needs to slow down,
+//! so memory work never competes with the user or overloads the device.
 
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 use tokio::sync::mpsc;
@@ -11,6 +12,7 @@ use super::{curator, filter};
 use crate::{
     db::Db,
     llm::{LlmScheduler, OllamaClient},
+    modules::{Governor, PowerLevel},
 };
 
 const MAX_PREEMPTIONS: u32 = 5;
@@ -34,11 +36,12 @@ impl MemoryQueue {
         db: Db,
         llm: OllamaClient,
         scheduler: Arc<LlmScheduler>,
+        governor: Governor,
         capacity: usize,
         idle_delay: Duration,
     ) -> Self {
         let (sender, receiver) = mpsc::channel(capacity);
-        tokio::spawn(run(receiver, db, llm, scheduler, idle_delay));
+        tokio::spawn(run(receiver, db, llm, scheduler, governor, idle_delay));
         Self {
             sender: Some(sender),
         }
@@ -76,6 +79,7 @@ async fn run(
     db: Db,
     llm: OllamaClient,
     scheduler: Arc<LlmScheduler>,
+    governor: Governor,
     idle_delay: Duration,
 ) {
     let mut pending: VecDeque<Job> = VecDeque::new();
@@ -93,12 +97,19 @@ async fn run(
             continue;
         };
 
-        scheduler.wait_for_idle(idle_delay).await;
+        loop {
+            governor.wait_at_most(PowerLevel::Normal).await;
+            scheduler.wait_for_idle(idle_delay).await;
+            if governor.level() == PowerLevel::Normal {
+                break;
+            }
+        }
         let permit = scheduler.acquire().await;
         let started = std::time::Instant::now();
         let outcome = tokio::select! {
             biased;
             _ = scheduler.interactive_started() => None,
+            _ = governor.wait_above(PowerLevel::Normal) => None,
             result = curator::analyze(&db, &llm, &job.message) => Some(result),
         };
         drop(permit);
@@ -108,7 +119,7 @@ async fn run(
                 job.preemptions += 1;
                 tracing::info!(
                     preemptions = job.preemptions,
-                    "memory analysis preempted by chat; re-queued"
+                    "memory analysis preempted by chat or power level; re-queued"
                 );
                 pending.push_front(job);
             }

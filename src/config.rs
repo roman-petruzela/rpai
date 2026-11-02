@@ -1,6 +1,6 @@
 //! Runtime configuration loaded from environment variables.
 
-use std::{env, net::SocketAddr, str::FromStr, time::Duration};
+use std::{env, net::SocketAddr, path::PathBuf, str::FromStr, time::Duration};
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -12,6 +12,22 @@ pub struct Config {
     pub web_search_enabled: bool,
     pub memory: MemoryConfig,
     pub tts: Option<TtsConfig>,
+    pub modules: ModulesConfig,
+}
+
+#[derive(Clone, Debug)]
+pub struct ModulesConfig {
+    /// Directory with `*/module.json` manifests.
+    pub dir: PathBuf,
+    /// Writable per-module data, mounted as `/data` inside the sandbox.
+    pub data_dir: PathBuf,
+    /// Lets manifests opt out of the sandbox. Off by default.
+    pub allow_unsandboxed: bool,
+    pub governor_interval: Duration,
+    /// How long a request waits for a paused device before giving up.
+    pub max_pause_wait: Duration,
+    /// Answer length limit while the power level is `reduced`.
+    pub reduced_max_tokens: i32,
 }
 
 #[derive(Clone, Debug)]
@@ -46,12 +62,6 @@ pub struct TtsConfig {
     pub path: String,
     pub voice: Option<String>,
     pub timeout: Duration,
-}
-
-impl TtsConfig {
-    pub fn synthesize_url(&self) -> String {
-        format!("{}{}", self.base_url, self.path)
-    }
 }
 
 #[derive(Debug)]
@@ -168,6 +178,17 @@ impl Config {
             web_search_enabled: parse_bool("JARVIS_WEB_SEARCH", true)?,
             memory,
             tts,
+            modules: ModulesConfig {
+                dir: PathBuf::from(var("JARVIS_MODULES_DIR").unwrap_or_else(|| "modules".into())),
+                data_dir: PathBuf::from(
+                    var("JARVIS_MODULE_DATA_DIR").unwrap_or_else(|| "module-data".into()),
+                ),
+                allow_unsandboxed: parse_bool("JARVIS_MODULES_ALLOW_UNSANDBOXED", false)?,
+                governor_interval: seconds("JARVIS_GOVERNOR_INTERVAL_SECS", 5)?
+                    .max(Duration::from_secs(1)),
+                max_pause_wait: seconds("JARVIS_GOVERNOR_MAX_WAIT_SECS", 180)?,
+                reduced_max_tokens: parse("JARVIS_REDUCED_MAX_TOKENS", 300i32)?.max(32),
+            },
         })
     }
 }

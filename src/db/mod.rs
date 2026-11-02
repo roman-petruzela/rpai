@@ -291,6 +291,34 @@ impl Db {
     }
 }
 
+impl Db {
+    pub async fn load_module_settings(
+        &self,
+    ) -> Result<std::collections::HashMap<String, bool>, DbError> {
+        self.call(|c| {
+            let mut statement = c.prepare("SELECT name, enabled FROM module_settings")?;
+            let rows = statement.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+            })?;
+            Ok(rows.collect::<Result<_, _>>()?)
+        })
+        .await
+    }
+
+    pub async fn set_module_enabled(&self, name: &str, enabled: bool) -> Result<(), DbError> {
+        let name = name.to_string();
+        self.call(move |c| {
+            c.execute(
+                "INSERT INTO module_settings (name, enabled) VALUES (?1, ?2)
+                 ON CONFLICT(name) DO UPDATE SET enabled = excluded.enabled, updated_at = CURRENT_TIMESTAMP",
+                params![name, enabled],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+}
+
 fn window_start(total: usize, limit: usize) -> usize {
     if total <= limit {
         return 0;
@@ -354,5 +382,12 @@ mod tests {
             .save_message("s", "user", "  ", MessageStatus::Complete)
             .await
             .is_err());
+
+        db.set_module_enabled("search", false).await.unwrap();
+        db.set_module_enabled("search", true).await.unwrap();
+        db.set_module_enabled("thermal", false).await.unwrap();
+        let settings = db.load_module_settings().await.unwrap();
+        assert_eq!(settings.get("search"), Some(&true));
+        assert_eq!(settings.get("thermal"), Some(&false));
     }
 }

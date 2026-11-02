@@ -6,6 +6,7 @@
 //! any partial answer is stored and marked as interrupted.
 
 use std::{
+    collections::BTreeMap,
     sync::atomic::{AtomicU64, Ordering},
     time::Instant,
 };
@@ -14,13 +15,13 @@ use tracing::Instrument;
 
 use super::{
     events::{AssistantState, ChatEvent, Completion, DoneSummary, Timings},
-    prompt::{self, TurnContext, WebContext},
+    prompt::{self, TurnContext},
 };
 use crate::{
     db::MessageStatus,
     llm::{ChatParams, LlmError, Message, StreamEvent},
     memory,
-    search::{self, SearchDecision},
+    modules::{ContextRequest, ContextSection, PowerLevel, Progress},
     state::AppState,
 };
 
@@ -93,7 +94,7 @@ async fn run(state: AppState, input: ChatInput, sink: Sink, request_id: u64) {
         request_id,
         started,
         context_ms,
-        prepared.search_reason,
+        prepared.context_reasons,
         generation,
     )
     .await;
@@ -101,7 +102,8 @@ async fn run(state: AppState, input: ChatInput, sink: Sink, request_id: u64) {
 
 struct Prepared {
     messages: Vec<Message>,
-    search_reason: &'static str,
+    /// Module name → loggable reason for what it contributed.
+    context_reasons: BTreeMap<String, String>,
 }
 
 async fn prepare(state: &AppState, input: &ChatInput, sink: &Sink) -> Result<Prepared, String> {
@@ -131,28 +133,27 @@ async fn prepare(state: &AppState, input: &ChatInput, sink: &Sink) -> Result<Pre
         Vec::new()
     });
 
-    let previous_user = history
-        .iter()
-        .rev()
-        .filter(|m| m.role == "user")
-        .nth(1)
-        .map(|m| m.content.as_str());
-    let decision = if state.config.web_search_enabled {
-        search::decide(&input.message, previous_user)
-    } else {
-        SearchDecision::Skip("disabled_by_config")
+    let request = ContextRequest {
+        message: input.message.clone(),
+        previous_user_message: history
+            .iter()
+            .rev()
+            .filter(|m| m.role == "user")
+            .nth(1)
+            .map(|m| m.content.clone()),
+        web_allowed: input.use_search,
     };
 
-    let (memories, projects, (web, search_reason)) = tokio::join!(
+    let (memories, projects, (sections, context_reasons)) = tokio::join!(
         recall_memories(state, input, sink),
         find_projects(state, input),
-        web_context(state, input, sink, decision),
+        module_context(state, &request, sink),
     );
 
     let context = TurnContext {
         memories,
         projects,
-        web,
+        sections,
     };
     let system = prompt::system_prompt(&profile, &crate::clock::today_iso());
     let messages = prompt::build_messages(system, history, &context);
@@ -168,7 +169,7 @@ async fn prepare(state: &AppState, input: &ChatInput, sink: &Sink) -> Result<Pre
 
     Ok(Prepared {
         messages,
-        search_reason,
+        context_reasons,
     })
 }
 
@@ -226,55 +227,55 @@ async fn find_projects(state: &AppState, input: &ChatInput) -> Vec<String> {
     }
 }
 
-async fn web_context(
+/// Collects reference sections from context modules (e.g. web search),
+/// forwarding their progress to the client while they work.
+async fn module_context(
     state: &AppState,
-    input: &ChatInput,
+    request: &ContextRequest,
     sink: &Sink,
-    decision: SearchDecision,
-) -> (WebContext, &'static str) {
-    let (query, reason) = match decision {
-        SearchDecision::Skip(reason) => {
-            tracing::info!(reason, "web search skipped");
-            return (WebContext::None, reason);
-        }
-        SearchDecision::Search { query, reason } => (query, reason),
+) -> (Vec<ContextSection>, BTreeMap<String, String>) {
+    let (progress, mut updates) = mpsc::unbounded_channel();
+    let gather = async move {
+        let replies = state.modules.gather_context(request, &progress).await;
+        drop(progress);
+        replies
     };
-    if !input.use_search {
-        tracing::info!(reason, "web search needed but not permitted by client");
-        sink.log("WEB SEARCH: Would help here, but search is switched off.")
-            .await;
-        return (WebContext::NotPermitted, "not_permitted");
-    }
+    let forward = async {
+        while let Some(update) = updates.recv().await {
+            match update {
+                Progress::Status { state } if state == "searching" => {
+                    sink.status(AssistantState::Searching).await;
+                }
+                Progress::Status { .. } => {}
+                Progress::Log { message } => {
+                    sink.log(crate::text::truncate_chars(&message, 200)).await;
+                }
+            }
+        }
+    };
+    let (replies, ()) = tokio::join!(gather, forward);
 
-    sink.status(AssistantState::Searching).await;
-    sink.log("WEB SEARCH: Querying DuckDuckGo.").await;
-    let started = Instant::now();
-    match search::search(&state.http, &query).await {
-        Ok(results) => {
-            tracing::info!(
-                reason,
-                results = results.len(),
-                elapsed_ms = started.elapsed().as_millis(),
-                "web search finished"
-            );
-            sink.log(format!("WEB SEARCH: {} results.", results.len()))
-                .await;
-            sink.send(ChatEvent::Sources(results.clone())).await;
-            (WebContext::Results(results), reason)
-        }
-        Err(error) => {
-            tracing::warn!(reason, %error, "web search failed");
-            sink.log("WEB SEARCH: Search failed; answering without it.")
-                .await;
-            (WebContext::Failed, "failed")
-        }
+    let mut sections = Vec::new();
+    let mut sources = Vec::new();
+    let mut reasons = BTreeMap::new();
+    for (module, reply) in replies {
+        tracing::info!(module = %module, reason = %reply.reason, "context module finished");
+        sections.extend(reply.section);
+        sources.extend(reply.sources);
+        reasons.insert(module, reply.reason);
     }
+    if !sources.is_empty() {
+        sink.send(ChatEvent::Sources(sources)).await;
+    }
+    (sections, reasons)
 }
 
 enum Outcome {
     Complete,
     ClientGone,
     Failed(LlmError),
+    /// Stopped by the governor to protect the device.
+    Protected(String),
 }
 
 struct Generation {
@@ -304,6 +305,23 @@ async fn generate(
         chunks: 0,
     };
 
+    if state.governor.level() == PowerLevel::Paused {
+        let reason = state.governor.current().summary();
+        tracing::warn!(%reason, "generation waiting for device protection");
+        sink.status(AssistantState::Paused).await;
+        sink.log(format!("PROTECTION: Waiting: {reason}")).await;
+        tokio::select! {
+            _ = state.governor.wait_at_most(PowerLevel::Reduced) => {
+                sink.log("PROTECTION: Conditions improved; continuing.").await;
+            }
+            _ = tokio::time::sleep(state.config.modules.max_pause_wait) => {
+                generation.outcome = Outcome::Protected(reason);
+                return generation;
+            }
+            _ = sink.closed() => return generation,
+        }
+    }
+
     let queued = Instant::now();
     if state.scheduler.active_interactive() > state.config.ollama.concurrency {
         sink.status(AssistantState::Queued).await;
@@ -322,11 +340,21 @@ async fn generate(
     .await;
 
     let llm = &state.llm;
+    let mut options = llm.base_options();
+    if state.governor.level() == PowerLevel::Reduced {
+        let limit = state.config.modules.reduced_max_tokens;
+        options.num_predict = Some(limit);
+        tracing::info!(limit, reason = %state.governor.current().summary(), "reduced power level: answer length limited");
+        sink.log(format!(
+            "PROTECTION: Reduced mode, answer limited to {limit} tokens."
+        ))
+        .await;
+    }
     let http_started = Instant::now();
     let params = ChatParams {
         model: &llm.config().chat_model,
         messages: &messages,
-        options: llm.base_options(),
+        options,
         json_format: false,
     };
     let mut stream = tokio::select! {
@@ -343,7 +371,7 @@ async fn generate(
     sink.log("LLM: Connection established. Waiting for first token...")
         .await;
 
-    let speak = input.speak && state.config.tts.is_some();
+    let speak = input.speak && state.modules.speech().is_some();
     if input.speak && !speak {
         tracing::info!("speech requested but TTS is not configured");
     }
@@ -353,6 +381,9 @@ async fn generate(
         let event = tokio::select! {
             biased;
             _ = sink.closed() => break Outcome::ClientGone,
+            _ = state.governor.wait_above(PowerLevel::Reduced) => {
+                break Outcome::Protected(state.governor.current().summary());
+            }
             event = stream.next() => event,
         };
         match event {
@@ -406,7 +437,7 @@ async fn finish(
     request_id: u64,
     started: Instant,
     context_ms: u128,
-    search_reason: &'static str,
+    context_reasons: BTreeMap<String, String>,
     generation: Generation,
 ) {
     let has_text = !generation.reply.trim().is_empty();
@@ -442,7 +473,7 @@ async fn finish(
         request_id,
         status: completion,
         model: state.config.ollama.chat_model.clone(),
-        search: search_reason,
+        context: context_reasons,
         timings: Timings {
             context_ms,
             queue_ms: generation.queue_ms,
@@ -477,6 +508,19 @@ async fn finish(
             };
             sink.send(ChatEvent::Error(message)).await;
         }
+        Outcome::Protected(reason) => {
+            sink.log(format!("PROTECTION: {reason}")).await;
+            sink.status(AssistantState::Error).await;
+            let saved = if has_text {
+                " The partial answer was saved."
+            } else {
+                ""
+            };
+            sink.send(ChatEvent::Error(format!(
+                "Generation was stopped to protect the device ({reason}).{saved}"
+            )))
+            .await;
+        }
     }
     sink.send(ChatEvent::Done(Box::new(summary))).await;
 }
@@ -500,7 +544,7 @@ fn log_summary(summary: &DoneSummary, memory: &'static str, outcome: &Outcome) {
     tracing::info!(
         status = ?summary.status,
         model = %summary.model,
-        search = summary.search,
+        context = ?summary.context,
         memory,
         context_ms = summary.timings.context_ms,
         queue_ms = summary.timings.queue_ms,
@@ -523,6 +567,9 @@ fn log_summary(summary: &DoneSummary, memory: &'static str, outcome: &Outcome) {
     match outcome {
         Outcome::ClientGone => tracing::info!("client disconnected; generation stopped"),
         Outcome::Failed(error) => tracing::warn!(%error, "generation failed"),
+        Outcome::Protected(reason) => {
+            tracing::warn!(%reason, "generation stopped by device protection")
+        }
         Outcome::Complete => {}
     }
 }

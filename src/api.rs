@@ -11,7 +11,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-use crate::{memory, state::AppState};
+use crate::{memory, modules::GovernorState, state::AppState};
 
 #[derive(Debug)]
 pub struct ApiError {
@@ -94,6 +94,9 @@ pub struct StatusResponse {
     /// `None` when TTS is not configured.
     tts_reachable: Option<bool>,
     active_requests: usize,
+    /// Device protection: power level, active restrictions and readings.
+    governor: GovernorState,
+    modules_enabled: usize,
 }
 
 #[derive(Serialize)]
@@ -121,11 +124,13 @@ pub async fn status(State(state): State<AppState>) -> Json<StatusResponse> {
         model: config.ollama.chat_model.clone(),
         memory_model: config.ollama.memory_model.clone(),
         embedding_model: config.ollama.embedding_model.clone(),
-        web_search_enabled: config.web_search_enabled,
+        web_search_enabled: state.modules.is_enabled("search"),
         memory_auto: config.memory.auto_analysis,
-        tts_enabled: config.tts.is_some(),
+        tts_enabled: state.modules.speech().is_some(),
         tts_reachable,
         active_requests: state.scheduler.active_interactive(),
+        governor: state.governor.current(),
+        modules_enabled: state.modules.list().iter().filter(|m| m.enabled).count(),
     })
 }
 
@@ -265,4 +270,57 @@ mod tests {
         assert!(!constant_time_eq(b"abc", b"abd"));
         assert!(!constant_time_eq(b"abc", b"abcd"));
     }
+}
+
+#[derive(Serialize)]
+pub struct ModulesResponse {
+    modules: Vec<crate::modules::registry::ModuleStatus>,
+    /// Manifests that could not be loaded, with the reason.
+    problems: Vec<String>,
+}
+
+fn modules_response(state: &AppState) -> Json<ModulesResponse> {
+    Json(ModulesResponse {
+        modules: state.modules.list(),
+        problems: state.modules.problems(),
+    })
+}
+
+pub async fn list_modules(State(state): State<AppState>) -> Json<ModulesResponse> {
+    modules_response(&state)
+}
+
+pub async fn reload_modules(State(state): State<AppState>) -> Json<ModulesResponse> {
+    state.modules.reload().await;
+    modules_response(&state)
+}
+
+async fn toggle_module(
+    state: &AppState,
+    name: &str,
+    enabled: bool,
+) -> Result<StatusCode, ApiError> {
+    match state.modules.set_enabled(name, enabled).await {
+        Ok(true) => Ok(StatusCode::NO_CONTENT),
+        Ok(false) => Err(ApiError::not_found("Module not found.")),
+        Err(error) => Err(ApiError::internal(error)),
+    }
+}
+
+pub async fn enable_module(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    toggle_module(&state, &name, true).await
+}
+
+pub async fn disable_module(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    toggle_module(&state, &name, false).await
+}
+
+pub async fn governor(State(state): State<AppState>) -> Json<GovernorState> {
+    Json(state.governor.current())
 }

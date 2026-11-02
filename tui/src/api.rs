@@ -44,6 +44,30 @@ pub struct Status {
     pub tts_enabled: bool,
     #[serde(default)]
     pub tts_reachable: Option<bool>,
+    #[serde(default)]
+    pub governor: Option<Governor>,
+}
+
+/// Device protection state reported by the server.
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct Governor {
+    pub level: String,
+    #[serde(default)]
+    pub restrictions: Vec<Restriction>,
+    #[serde(default)]
+    pub readings: std::collections::HashMap<String, std::collections::HashMap<String, f64>>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Restriction {
+    pub module: String,
+    pub reason: String,
+}
+
+impl Governor {
+    pub fn reading(&self, module: &str, key: &str) -> Option<f64> {
+        self.readings.get(module)?.get(key).copied()
+    }
 }
 
 #[derive(Deserialize, Clone, Debug)]

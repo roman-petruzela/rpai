@@ -7,7 +7,9 @@
 use axum::response::sse::Event;
 use serde::Serialize;
 
-use crate::{llm::OllamaMetrics, search::SearchResult};
+use std::collections::BTreeMap;
+
+use crate::{llm::OllamaMetrics, modules::Source};
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -16,6 +18,8 @@ pub enum AssistantState {
     Searching,
     Queued,
     Generating,
+    /// Waiting for the device to cool down or recover power.
+    Paused,
     Done,
     Error,
 }
@@ -49,7 +53,8 @@ pub struct DoneSummary {
     pub request_id: u64,
     pub status: Completion,
     pub model: String,
-    pub search: &'static str,
+    /// Context module name → reason (e.g. `search: time_sensitive`).
+    pub context: BTreeMap<String, String>,
     pub timings: Timings,
     pub chunks: u64,
     pub response_chars: usize,
@@ -62,7 +67,7 @@ pub enum ChatEvent {
     Log(String),
     Status(AssistantState),
     Token(String),
-    Sources(Vec<SearchResult>),
+    Sources(Vec<Source>),
     /// A cleaned, complete sentence ready for speech synthesis.
     Speech(String),
     Done(Box<DoneSummary>),

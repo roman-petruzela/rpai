@@ -5,6 +5,7 @@ mod config;
 mod db;
 mod llm;
 mod memory;
+mod modules;
 mod search;
 mod speech;
 mod state;
@@ -48,6 +49,11 @@ fn router(state: AppState) -> Router {
         )
         .route("/projects", post(api::add_project))
         .route("/tts", post(tts::synthesize))
+        .route("/modules", get(api::list_modules))
+        .route("/modules/reload", post(api::reload_modules))
+        .route("/modules/{name}/enable", post(api::enable_module))
+        .route("/modules/{name}/disable", post(api::disable_module))
+        .route("/governor", get(api::governor))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             api::require_token,
@@ -113,7 +119,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         );
     }
 
-    let state = AppState::new(config, db)?;
+    let state = AppState::new(config, db).await?;
     match state.llm.version().await {
         Ok(version) => tracing::info!(%version, "Ollama reachable"),
         Err(error) => tracing::warn!(%error, "Ollama is not reachable yet"),

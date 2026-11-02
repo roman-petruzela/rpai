@@ -24,7 +24,9 @@ client connects to it over HTTP (`JARVIS_URL`), so it can also run from another
 machine. Both clients share the `default` session.
 
 Terminal keys: `Enter` send · `Esc` cancel generation and speech · `Ctrl+S`
-toggle web search · `Ctrl+T` toggle voice · `PgUp/PgDn` scroll · `Ctrl+C` quit.
+toggle web search · `Ctrl+T` toggle voice · `Ctrl+F` large face view ·
+`PgUp/PgDn` scroll · `Ctrl+C` quit. In the web interface, click the face to
+enlarge it.
 
 ## Configuration
 
@@ -42,6 +44,7 @@ its default. The most important ones:
 | `JARVIS_WEB_SEARCH` | `true` | `false` disables web search entirely. |
 | `JARVIS_MEMORY_AUTO` | `true` | Automatic memory analysis. |
 | `JARVIS_TTS_URL` | – | Piper HTTP server; enables voice. |
+| `JARVIS_MODULES_DIR` | `modules` | Module manifests (see [docs/MODULES.md](docs/MODULES.md)). |
 | `RUST_LOG` | `info` | Log level. |
 
 The server logs a warning at startup if it listens on a non-loopback address
@@ -84,6 +87,21 @@ lip-sync, because Piper's HTTP API provides no phoneme timing.
 The terminal client plays audio on the machine where it runs. Over SSH with
 no audio device, playback fails and an error appears in the activity log.
 
+## Modules and device protection
+
+J.A.R.V.I.S. is a protected core with pluggable modules. Built-in modules
+handle web search, voice and device protection. External modules can be
+written in any language, run in a bubblewrap sandbox and talk to the core
+over JSON Lines. See **[docs/MODULES.md](docs/MODULES.md)** for the hooks,
+manifest format, protocol and sandbox.
+
+Device protection: the `thermal`, `power` and `resources` modules report a
+power level every few seconds. The core then stops background work and
+shortens answers (`reduced`), or stops generating until the device recovers
+(`paused`). For example, generation pauses when the battery drops to 25 %
+without a charger, or when the CPU passes 95 °C. The current level and
+readings are shown in both clients and at `GET /api/governor`.
+
 ## Architecture
 
 ```
@@ -96,9 +114,12 @@ src/
   llm/           Ollama client, NDJSON stream decoder, request scheduler
   memory/        storage + recall, curator, filters, background worker
   search/        search decision heuristics, DuckDuckGo client
+  modules/       module loader, built-in modules, sandboxed processes, governor
   db/            SQLite access (blocking pool) and versioned migrations
   speech.rs      streaming sentence segmentation for TTS
-  tts.rs         Piper proxy
+  tts.rs         /api/tts through the enabled speech module
+modules/         external modules (example: sysinfo in Python)
+docs/MODULES.md  module developer guide
 tui/             jarvis-tui terminal client (ratatui + crossterm)
 static/          web interface (embedded into the server binary)
 ```
@@ -115,6 +136,9 @@ static/          web interface (embedded into the server binary)
 | GET / PUT / DELETE | `/api/profile`, `/api/profile/{key}` | e.g. `user_name` (how to address you) |
 | POST | `/api/projects` | `{category, content}` project notes |
 | POST | `/api/tts` | `{text}` → `audio/wav` |
+| GET | `/api/modules` | Modules, their state and load problems |
+| POST | `/api/modules/{name}/enable`, `/disable`, `/api/modules/reload` | Manage modules |
+| GET | `/api/governor` | Power level, restrictions, device readings |
 
 Request fields `use_search` and `speak` are permissions and preferences: with
 `use_search: true`, search only runs when the message needs it.
