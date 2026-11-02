@@ -23,6 +23,8 @@ pub const MUTED: Color = Color::Rgb(130, 146, 169);
 pub const BORDER: Color = Color::Rgb(36, 51, 74);
 pub const TEXT: Color = Color::Rgb(229, 237, 248);
 
+/// Room for timings, toggles and device protection status.
+const STATS_ROWS: u16 = 11;
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 /// The side panel grows on wide terminals so the face has room.
 fn side_width(total: u16) -> u16 {
@@ -55,7 +57,9 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
     draw_header(frame, header, app);
     let side_width = side_width(body.width);
-    if body.width >= side_width + 30 {
+    if app.focus {
+        draw_focus(frame, body, app);
+    } else if body.width >= side_width + 30 {
         let [side, chat] =
             Layout::horizontal([Constraint::Length(side_width), Constraint::Min(30)]).areas(body);
         draw_side(frame, side, app);
@@ -118,13 +122,20 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
 /// Brightness levels; neighbouring cells with the same level share a span.
 const SHADES: f32 = 12.0;
 
-fn shade(base: Color, light: f32) -> Color {
+fn shade(base: Color, cell: &face::Cell) -> Color {
     let Color::Rgb(r, g, b) = base else {
         return base;
     };
-    let level = (light.clamp(0.0, 1.0) * SHADES).round() / SHADES;
-    let scale = |channel: u8| (channel as f32 * (0.12 + 0.88 * level)) as u8;
-    Color::Rgb(scale(r), scale(g), scale(b))
+    let level = (cell.light.clamp(0.0, 1.0) * SHADES).round() / SHADES;
+    let channel = |c: u8| {
+        if cell.glow {
+            // Emissive parts: brighter and shifted towards white.
+            ((c as f32 * 0.6 + 255.0 * 0.4) * (0.5 + 0.5 * level)) as u8
+        } else {
+            (c as f32 * (0.15 + 0.85 * level)) as u8
+        }
+    };
+    Color::Rgb(channel(r), channel(g), channel(b))
 }
 
 fn face_line(row: &[face::Cell], base: Color) -> Line<'static> {
@@ -132,7 +143,7 @@ fn face_line(row: &[face::Cell], base: Color) -> Line<'static> {
     let mut run = String::new();
     let mut run_color = None;
     for cell in row {
-        let color = (cell.glyph != ' ').then(|| shade(base, cell.light));
+        let color = (cell.glyph != ' ').then(|| shade(base, cell));
         if color != run_color && !run.is_empty() {
             spans.push(styled_run(std::mem::take(&mut run), run_color));
         }
@@ -152,6 +163,68 @@ fn styled_run(text: String, color: Option<Color>) -> Span<'static> {
     }
 }
 
+/// The face plus its state label, sized to `rows` x `cols`.
+fn face_lines(app: &App, rows: usize, cols: usize) -> Vec<Line<'static>> {
+    let state = app.face_state();
+    let grid = face::render(state, app.tick, rows, cols, face::CELL_ASPECT);
+    let mut lines: Vec<Line> = grid
+        .iter()
+        .map(|row| face_line(row, state.color()).centered())
+        .collect();
+    let indicator = if app.activity.is_some() {
+        SPINNER[(app.tick % 10) as usize]
+    } else {
+        "◆"
+    };
+    lines.push(
+        Line::from(Span::styled(
+            format!("{indicator} {}", state.label()),
+            Style::default().fg(state.color()).bold(),
+        ))
+        .centered(),
+    );
+    lines
+}
+
+/// Large presence view: the face fills the body, the current answer runs below.
+fn draw_focus(frame: &mut Frame, area: Rect, app: &App) {
+    let block = panel("J.A.R.V.I.S.");
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let [face_area, reply_area] =
+        Layout::vertical([Constraint::Min(6), Constraint::Length(6)]).areas(inner);
+
+    let rows = face_area.height.saturating_sub(1) as usize;
+    let lines = face_lines(app, rows, face_area.width as usize);
+    // Centre the face vertically in the available space.
+    let top = face_area.height.saturating_sub(lines.len() as u16) / 2;
+    let face_rect = Rect {
+        y: face_area.y + top,
+        height: face_area.height - top,
+        ..face_area
+    };
+    frame.render_widget(Paragraph::new(lines), face_rect);
+
+    let reply = app
+        .entries
+        .iter()
+        .rev()
+        .find(|e| e.role == Role::Assistant)
+        .map(|e| e.text.as_str())
+        .filter(|t| !t.is_empty())
+        .unwrap_or(if app.activity.is_some() { "…" } else { "" });
+    let paragraph = Paragraph::new(Text::styled(reply.to_string(), Style::default().fg(TEXT)))
+        .wrap(Wrap { trim: false })
+        .block(
+            Block::default()
+                .borders(Borders::TOP)
+                .border_style(Style::default().fg(BORDER)),
+        );
+    let total = paragraph.line_count(reply_area.width) as u16;
+    let offset = total.saturating_sub(reply_area.height);
+    frame.render_widget(paragraph.scroll((offset, 0)), reply_area);
+}
+
 fn seconds(ms: u64) -> String {
     format!("{:.1}s", ms as f64 / 1000.0)
 }
@@ -164,47 +237,23 @@ fn metric(name: &str, value: String) -> Line<'static> {
 }
 
 fn draw_side(frame: &mut Frame, area: Rect, app: &App) {
-    let state = app.face_state();
     let block = panel("SYSTEM");
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
     // Leave room below the face for the state label, stats and a few log lines.
     let face_rows = ((inner.width.saturating_sub(2) as f32 / face::CELL_ASPECT) as u16)
-        .min(inner.height.saturating_sub(13))
+        .min(inner.height.saturating_sub(STATS_ROWS + 5))
         .max(3);
     let [face_area, stats_area, log_area] = Layout::vertical([
         Constraint::Length(face_rows + 1),
-        Constraint::Length(8),
+        Constraint::Length(STATS_ROWS),
         Constraint::Min(0),
     ])
     .areas(inner);
 
-    let grid = face::render(
-        state,
-        app.tick,
-        face_rows as usize,
-        inner.width as usize,
-        face::CELL_ASPECT,
-    );
-    let mut face_lines: Vec<Line> = grid
-        .iter()
-        .map(|row| face_line(row, state.color()).centered())
-        .collect();
-    let busy = app.activity.is_some();
-    let indicator = if busy {
-        SPINNER[(app.tick % 10) as usize]
-    } else {
-        "◆"
-    };
-    face_lines.push(
-        Line::from(Span::styled(
-            format!("{indicator} {}", state.label()),
-            Style::default().fg(state.color()).bold(),
-        ))
-        .centered(),
-    );
-    frame.render_widget(Paragraph::new(face_lines), face_area);
+    let lines = face_lines(app, face_rows as usize, inner.width as usize);
+    frame.render_widget(Paragraph::new(lines), face_area);
 
     let mut stats = Vec::new();
     match (&app.activity, &app.last_summary) {
@@ -268,6 +317,26 @@ fn draw_side(frame: &mut Frame, area: Rect, app: &App) {
         _ => on_off(app.voice_on).to_string(),
     };
     stats.push(metric("Voice", voice));
+    if let Some(governor) = app.status.as_ref().and_then(|s| s.governor.as_ref()) {
+        if let Some(temp) = governor.reading("thermal", "package_c") {
+            stats.push(metric("CPU", format!("{temp:.0} °C")));
+        }
+        let color = match governor.level.as_str() {
+            "normal" => SUCCESS,
+            "reduced" => WARN,
+            _ => ERROR,
+        };
+        stats.push(Line::from(vec![
+            Span::styled(format!("{:<9}", "Power"), Style::default().fg(MUTED)),
+            Span::styled(governor.level.to_uppercase(), Style::default().fg(color)),
+        ]));
+        for restriction in &governor.restrictions {
+            stats.push(Line::from(Span::styled(
+                format!("› {}: {}", restriction.module, restriction.reason),
+                Style::default().fg(WARN),
+            )));
+        }
+    }
     frame.render_widget(Paragraph::new(stats), stats_area);
 
     let height = log_area.height.saturating_sub(1) as usize;
@@ -401,6 +470,7 @@ fn draw_help(frame: &mut Frame, area: Rect, _app: &App) {
         ("Esc", "cancel/clear"),
         ("Ctrl+S", "search"),
         ("Ctrl+T", "voice"),
+        ("Ctrl+F", "face"),
         ("PgUp/PgDn", "scroll"),
         ("Ctrl+C", "quit"),
     ];

@@ -73,6 +73,8 @@ pub struct App {
     pub status: Option<Status>,
     pub connection_error: Option<String>,
     pub use_search: bool,
+    /// Large face view instead of the conversation.
+    pub focus: bool,
     pub player: Option<Player>,
     speaker: Option<Speaker>,
     pub voice_on: bool,
@@ -100,6 +102,7 @@ impl App {
             status: None,
             connection_error: None,
             use_search: true,
+            focus: false,
             player: Player::detect(),
             speaker: None,
             voice_on: false,
@@ -376,6 +379,7 @@ impl App {
                 ));
             }
             KeyCode::Char('t') if ctrl => self.toggle_voice(),
+            KeyCode::Char('f') if ctrl => self.focus = !self.focus,
             KeyCode::Char('u') if ctrl => {
                 self.input.clear();
                 self.cursor = 0;

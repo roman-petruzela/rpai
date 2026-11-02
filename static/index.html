@@ -38,7 +38,7 @@
             width: 100%;
             max-width: 1180px;
             display: grid;
-            grid-template-columns: 230px 1fr;
+            grid-template-columns: 290px 1fr;
             grid-template-rows: auto 1fr auto;
             gap: 12px;
             min-height: 0;
@@ -55,7 +55,11 @@
 
         aside { padding: 16px; display: flex; flex-direction: column; gap: 14px; min-height: 0; }
         /* line-height = 2 x glyph width (0.6em) keeps the face round, like the terminal. */
-        .face { margin: 0 auto; text-align: center; font: 9px/1.2 var(--mono); letter-spacing: 0; white-space: pre; user-select: none; }
+        .face { margin: 0 auto; text-align: center; font: 9px/1.2 var(--mono); letter-spacing: 0; white-space: pre; user-select: none; cursor: zoom-in; }
+        /* Square cells: line-height 1.2em = 2 x glyph width (0.6em). The big face fills ~88% of the smaller viewport side. */
+        .face-overlay { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; background: rgba(4,8,16,.94); cursor: zoom-out; }
+        .face-overlay[hidden] { display: none; }
+        .face-big { margin: 0; font-family: var(--mono); line-height: 1.2; white-space: pre; font-size: calc(min(88vh, 88vw) / 54); user-select: none; }
         .state { text-align: center; font: 700 11px var(--mono); letter-spacing: 2px; }
         .stats { font: 12px/1.8 var(--mono); color: var(--muted); }
         .stats b { color: var(--text); font-weight: 500; }
@@ -170,6 +174,7 @@
     </footer>
 </div>
 <div class="toasts" id="toasts"></div>
+<div class="face-overlay" id="faceOverlay" hidden><pre class="face-big" id="faceBig" aria-hidden="true"></pre></div>
 
 <dialog id="memoryDialog">
     <div class="dialog-head"><h3>LONG-TERM MEMORY</h3><button class="secondary" id="closeMemory" type="button">Close</button></div>
@@ -202,109 +207,178 @@ async function api(path, options = {}) {
     return response;
 }
 
-/* ---------- Face: same geometry as the terminal client (tui/src/face.rs) ---------- */
+/* ---------- Face: same model as the terminal client (tui/src/face.rs) ---------- */
 const COLORS = { idle: "var(--accent)", listening: "var(--user)", thinking: "var(--amber)", searching: "var(--scan)", speaking: "var(--accent)", success: "var(--green)", error: "var(--red)" };
 const RGB = { idle: [56, 189, 248], listening: [167, 139, 250], thinking: [251, 191, 36], searching: [125, 211, 252], speaking: [56, 189, 248], success: [34, 197, 94], error: [248, 113, 113] };
 const LABELS = { idle: "IDLE", listening: "LISTENING", thinking: "THINKING", searching: "SEARCHING", speaking: "SPEAKING", success: "DONE", error: "ERROR" };
-const FACE_ROWS = 17, FACE_ASPECT = 2.0;
+const FACE_ROWS = 23, FACE_BIG_ROWS = 45, FACE_ASPECT = 2.0;
+const RAMP = ".:-=+*#%@";
+const HEAD_RX = 0.62, HEAD_RY = 0.86, RING_RADIUS = 0.97, EYE_X = 0.23, EYE_Y = -0.1, MOUTH_Y = 0.47, TAU = Math.PI * 2;
 const phase = (t, period, frames) => Math.floor(t / period) % frames;
 function blinking(t) { return t % 53 < 2 || t % 131 < 2; }
-function eyePair(dx, dy, halfW, halfH, cross = false) {
-    return [[-0.34, halfH[0]], [0.34, halfH[1]]].map(([x, h]) => ({ x: x + dx, y: -0.28 + dy, halfW, halfH: h, cross }));
+const MASK = (1n << 64n) - 1n;
+/* SplitMix64, bit-identical to the terminal client. */
+function noise(seed) {
+    let z = (BigInt(seed) + 0x9E3779B97F4A7C15n) & MASK;
+    z = ((z ^ (z >> 30n)) * 0xBF58476D1CE4E5B9n) & MASK;
+    z = ((z ^ (z >> 27n)) * 0x94D049BB133111EBn) & MASK;
+    return z ^ (z >> 31n);
 }
-function faceFeatures(face, t) {
-    const drift = [0.05 * Math.sin(t / 23), 0.02 * Math.sin(t / 37)];
+const unitNoise = seed => Number(noise(seed) % 2001n) / 1000 - 1;
+function expression(face, t) {
+    const blink = blinking(t) ? 0 : 1;
+    const base = { gaze: [0.6 * Math.sin(t / 29), 0.3 * Math.sin(t / 41)], open: [blink, blink], pupil: 1, browLift: [0, 0], browTilt: 0,
+        mouth: { kind: "line", curve: 0.03, width: 0.17, shift: 0 }, ringPhase: t * 0.003, ringArc: 0.05, scan: null, glitch: "rare" };
     switch (face) {
-        case "listening": return { eyes: eyePair(0, -0.02, 0.15, [0.25, 0.25]), mouth: { kind: "slit", y: 0.32, rx: 0.28, dx: 0 } };
+        case "listening": return { ...base, gaze: [0, -0.1], open: [1.25, 1.25], browLift: [-0.035, -0.035], mouth: { kind: "line", curve: 0, width: 0.13, shift: 0 }, ringPhase: t * 0.006 };
         case "thinking": {
             const side = phase(t, 15, 2) === 0 ? -1 : 1;
-            return { eyes: eyePair(0.07 * side, -0.06, 0.13, [0.09, 0.23]), mouth: { kind: "slit", y: 0.34, rx: 0.22, dx: 0.18 * side } };
+            return { ...base, gaze: [0.8 * side, -0.9], open: side < 0 ? [1, 0.6] : [0.6, 1], browLift: side < 0 ? [-0.05, 0] : [0, -0.05],
+                mouth: { kind: "line", curve: -0.01, width: 0.11, shift: 0.06 * side }, ringPhase: t * 0.02, ringArc: 0.08 };
         }
-        case "searching": return { eyes: eyePair(0.09 * Math.sin(t * 0.25), 0, 0.13, [0.13, 0.13]), mouth: { kind: "slit", y: 0.32, rx: 0.4, dx: 0 }, scan: (t * 0.08) % 2.4 - 1.2 };
-        case "success": return { eyes: eyePair(0, -0.03, 0.14, [0.06, 0.06]), mouth: { kind: "crescent", top: 0.14, rx: 0.72, ry: 0.5 } };
-        case "error": return { eyes: eyePair(0, 0, 0.15, [0.22, 0.22], true), mouth: { kind: "frown", bottom: 0.58, rx: 0.5, ry: 0.28 } };
-        case "speaking": return { eyes: eyePair(drift[0], drift[1], 0.13, [0.21, 0.21]), mouth: { kind: "crescent", top: 0.18, rx: 0.55, ry: [0.07, 0.28, 0.4, 0.2][phase(t, 2, 4)] } };
-        default: {
-            const h = blinking(t) ? 0 : 0.21;
-            return { eyes: eyePair(drift[0], drift[1], 0.13, [h, h]), mouth: { kind: "crescent", top: 0.18, rx: 0.6, ry: 0.23 } };
-        }
+        case "searching": return { ...base, gaze: [Math.sin(t * 0.35), 0], open: [0.7, 0.7], browTilt: 0.4, mouth: { kind: "line", curve: 0, width: 0.15, shift: 0 },
+            ringPhase: t * 0.04, ringArc: 0.1, scan: (((t * 0.06) % 2) - 1) * 0.9 };
+        case "speaking": return { ...base, mouth: { kind: "open", open: [0.2, 0.7, 1, 0.5][phase(t, 2, 4)], width: 0.19 }, ringPhase: t * 0.01, ringArc: 0.07 };
+        case "success": return { ...base, gaze: [0, -0.6], open: [0.35, 0.35], browLift: [-0.04, -0.04], mouth: { kind: "grin", width: 0.3 }, ringPhase: t * 0.015, ringArc: 0.1 };
+        case "error": return { ...base, gaze: [0.4 * unitNoise(Math.floor(t / 2)), 0.3 * unitNoise(Math.floor(t / 2) + 7)], open: [1.3, 1.3], pupil: 0.6,
+            browLift: [0.01, 0.01], browTilt: 0.9, mouth: { kind: "line", curve: -0.07, width: 0.2, shift: 0 },
+            ringPhase: Number(noise(Math.floor(t / 3)) % 1000n) / 1000, ringArc: 0.04, glitch: "constant" };
+        default: return base;
     }
 }
-function inEye(eye, x, y, sx, sy) {
-    const hw = Math.max(eye.halfW, sx * 0.75), hh = Math.max(eye.halfH, sy * 0.5);
-    const dx = x - eye.x, dy = y - eye.y;
-    if (Math.abs(dx) > hw || Math.abs(dy) > hh) return false;
-    if (!eye.cross) return true;
-    const u = dx / hw, v = dy / hh;
-    return Math.abs(u - v) < 0.5 || Math.abs(u + v) < 0.5;
+const cell = (glyph, light) => [glyph, light, false];
+const glowing = (glyph, light) => [glyph, light, true];
+const EMPTY = [" ", 0, false];
+const fract = v => v - Math.floor(v);
+function headHalfWidth(y) {
+    const t = y / HEAD_RY;
+    if (Math.abs(t) > 1) return null;
+    const k = (y - 0.2) / (HEAD_RY - 0.2), jaw = y > 0.2 ? 1 - 0.38 * k * k : 1;
+    return [HEAD_RX * jaw * Math.sqrt(1 - t * t), HEAD_RX * jaw];
 }
-function inMouth(m, x, y, sy) {
-    const minRy = sy * 1.5;
-    if (m.kind === "crescent") { const ry = Math.max(m.ry, minRy); return y >= m.top && (x / m.rx) ** 2 + ((y - m.top) / ry) ** 2 <= 1; }
-    if (m.kind === "frown") { const ry = Math.max(m.ry, minRy); return y <= m.bottom && (x / m.rx) ** 2 + ((y - m.bottom) / ry) ** 2 <= 1; }
-    return Math.abs(y - m.y) <= sy * 0.5 && Math.abs(x - m.dx) <= m.rx;
+function surfaceLight(x, y, radiusX) {
+    const nx = x / radiusX, ny = y / HEAD_RY, nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
+    const l = [-0.45, -0.55, 0.7], n = Math.hypot(...l);
+    const key = Math.max(0, (nx * l[0] + ny * l[1] + nz * l[2]) / n) ** 0.8;
+    const rim = nz < 0.45 && nx > 0 ? 0.25 * (1 - nz / 0.45) : 0;
+    return Math.min(0.2 + 0.68 * key + rim, 0.95);
 }
-function sphereLight(x, y) {
-    const z = Math.sqrt(Math.max(0, 1 - x * x - y * y));
-    const l = [-0.42, -0.52, 0.74], n = Math.hypot(...l);
-    return 0.22 + 0.78 * Math.max(0, (x * l[0] + y * l[1] + z * l[2]) / n);
+const ramp = light => RAMP[Math.round(Math.min(1, Math.max(0, light)) * (RAMP.length - 1))];
+const stroke = (slope, flat) => Math.abs(slope) < 0.3 ? flat : slope > 0 ? "\\" : "/";
+function ring(x, y, g, e) {
+    const r = Math.hypot(x, y), angle = Math.atan2(y, x);
+    const half = 0.55 * Math.hypot(g.sx * Math.cos(angle), g.sy * Math.sin(angle));
+    if (Math.abs(r - RING_RADIUS) > half) return EMPTY;
+    const turn = fract(angle / TAU);
+    for (let k = 0; k < 3; k++) {
+        const centre = fract(e.ringPhase + k / 3), d = Math.abs(turn - centre), distance = Math.min(d, 1 - d);
+        if (distance < e.ringArc / 2) { const leading = distance < e.ringArc / 6; return glowing(leading ? "*" : "+", leading ? 1 : 0.75); }
+    }
+    return fract(turn * 48) < 0.22 ? cell(".", 0.35) : EMPTY;
 }
-/* Small deterministic hash for glitches (exact bit-compatibility with the terminal is not needed). */
-function hash(a) { a = Math.imul(a ^ (a >>> 16), 0x45d9f3b); a = Math.imul(a ^ (a >>> 16), 0x45d9f3b); return (a ^ (a >>> 16)) >>> 0; }
+function eye(x, y, ex, open, g, e) {
+    const rx = 0.12;
+    if (open < 0.25) return Math.abs(y - EYE_Y) <= g.sy * 0.5 && Math.abs(x - ex) <= rx ? cell("-", 0.55) : null;
+    const ry = Math.max(0.06 * open, g.sy * 0.5);
+    if (((x - ex) / rx) ** 2 + ((y - EYE_Y) / ry) ** 2 > 1) return null;
+    const px = ex + e.gaze[0] * 0.05, py = EYE_Y + e.gaze[1] * 0.03, distance = Math.hypot(x - px, y - py);
+    const pupil = Math.max(0.028 * e.pupil, g.sx * 0.6), iris = Math.max(0.06 * e.pupil, pupil + g.sx);
+    return distance < pupil ? glowing("@", 1) : distance < iris ? glowing("o", 0.8) : EMPTY;
+}
+function brow(x, y, ex, lift, g, e) {
+    const half = 0.16, u = (x - ex) / half;
+    if (Math.abs(u) > 1) return null;
+    const inward = ex < 0 ? u : -u, tilt = e.browTilt * 0.05;
+    const target = EYE_Y - 0.17 + lift - 0.035 * (1 - u * u) + tilt * inward;
+    if (Math.abs(y - target) > g.sy * 0.5) return null;
+    return cell(stroke((0.07 * u + tilt * (ex < 0 ? 1 : -1)) / half, "="), 0.3);
+}
+function mouth(x, y, g, m) {
+    if (m.kind === "line") {
+        const u = (x - m.shift) / m.width;
+        if (Math.abs(u) > 1) return null;
+        const line = MOUTH_Y + m.curve * (0.5 - u * u);
+        if (Math.abs(y - line) > g.sy * 0.5) return null;
+        const corner = stroke(-2 * m.curve * u / m.width, " ");
+        return corner === " " ? EMPTY : cell(corner, 0.4);
+    }
+    if (m.kind === "open") {
+        const ry = Math.max(0.11 * m.open, g.sy * 0.5);
+        if ((x / m.width) ** 2 + ((y - MOUTH_Y) / ry) ** 2 > 1) return null;
+        return m.open > 0.45 && y - (MOUTH_Y - ry) < g.sy ? cell('"', 0.6) : EMPTY;
+    }
+    const top = MOUTH_Y - 0.03;
+    if (!(y >= top && (x / m.width) ** 2 + ((y - top) / 0.15) ** 2 <= 1)) return null;
+    return y - top < g.sy ? cell('"', 0.7) : EMPTY;
+}
+function shadeCell(x, y, t, col, g, e) {
+    const head = headHalfWidth(y);
+    if (!head || Math.abs(x) > head[0]) return ring(x, y, g, e);
+    if (e.scan !== null && Math.abs(y - e.scan) <= g.sy * 0.5) return glowing((col + t) % 2 === 0 ? "1" : "0", 1);
+    const eyes = [-EYE_X, EYE_X];
+    for (let i = 0; i < 2; i++) {
+        const found = eye(x, y, eyes[i], e.open[i], g, e) ?? brow(x, y, eyes[i], e.browLift[i], g, e);
+        if (found) return found;
+    }
+    const m = mouth(x, y, g, e.mouth);
+    if (m) return m;
+    let light = surfaceLight(x, y, head[1]);
+    for (const ex of eyes) {
+        const d = ((x - ex) / 0.18) ** 2 + ((y - EYE_Y) / 0.12) ** 2;
+        if (d < 1) light *= 0.35 + 0.65 * d;
+    }
+    if (Math.abs(x - 0.03) < 0.025 && y >= -0.04 && y < 0.2) light *= 0.7;
+    if (Math.abs(x) < 0.07 && y >= 0.2 && y < 0.27) light *= 0.75;
+    for (const nostril of [-0.045, 0.045]) {
+        if (Math.abs(x - nostril) <= g.sx * 0.5 && Math.abs(y - 0.24) <= g.sy * 0.5) return cell(",", 0.35);
+    }
+    const lip = Math.hypot(x / 0.26, (y - MOUTH_Y) / 0.1);
+    if (lip < 1) light *= 0.75 + 0.25 * lip;
+    return cell(ramp(light), light);
+}
+function applyGlitch(grid, mode, t) {
+    if (!(mode === "constant" ? t % 7 < 2 : t % 211 < 3)) return;
+    const odds = BigInt(mode === "constant" ? 5 : 4);
+    grid.forEach((row, index) => {
+        const roll = noise((BigInt(t) * 131n & MASK) ^ BigInt(index));
+        if (roll % odds !== 0n) return;
+        const shift = Math.min(1 + Number((roll >> 8n) % 2n), row.length);
+        if ((roll >> 16n) % 2n === 0n) row.unshift(...row.splice(-shift)); else row.push(...row.splice(0, shift));
+        row.forEach((c, column) => {
+            if (c[0] !== " " && noise(roll ^ BigInt(column)) % 3n === 0n) row[column] = glowing(column % 2 === 0 ? "1" : "0", 0.9);
+        });
+    });
+}
 function faceGrid(face, t, rows = FACE_ROWS) {
-    const cols = Math.round(rows * FACE_ASPECT), sx = 2 / cols, sy = 2 / rows;
-    const f = faceFeatures(face, t);
-    const at = (r, c) => [(c + 0.5) * sx - 1, (r + 0.5) * sy - 1];
-    const holes = [];
-    for (let r = 0; r < rows; r++) {
-        holes.push([]);
-        for (let c = 0; c < cols; c++) {
-            const [x, y] = at(r, c);
-            holes[r].push(x * x + y * y <= 1 && (f.eyes.some(e => inEye(e, x, y, sx, sy)) || inMouth(f.mouth, x, y, sy)));
-        }
-    }
-    const nearHole = (r, c) => [[0, 1], [0, -1], [1, 0], [-1, 0]].some(([dr, dc]) => holes[r + dr]?.[c + dc]);
+    const cols = Math.round(rows * FACE_ASPECT), g = { sx: 2 / cols, sy: 2 / rows }, e = expression(face, t);
     const grid = [];
     for (let r = 0; r < rows; r++) {
-        const row = [];
-        for (let c = 0; c < cols; c++) {
-            const [x, y] = at(r, c);
-            if (x * x + y * y > 1 || holes[r][c]) { row.push([" ", 0]); continue; }
-            let light = sphereLight(x, y);
-            if (nearHole(r, c)) light *= 0.6;
-            if (f.scan !== undefined && Math.abs(y - f.scan) <= sy * 0.5) row.push(["1", 1]);
-            else row.push(["0", light]);
-        }
+        const y = (r + 0.5) * g.sy - 1, row = [];
+        for (let c = 0; c < cols; c++) row.push(shadeCell((c + 0.5) * g.sx - 1, y, t, c, g, e));
         grid.push(row);
     }
-    const glitching = face === "error" ? t % 7 < 2 : t % 211 < 3;
-    if (glitching) {
-        grid.forEach((row, i) => {
-            const roll = hash(t * 131 ^ i);
-            if (roll % (face === "error" ? 5 : 4)) return;
-            const shift = 1 + ((roll >>> 8) % 2);
-            const moved = (roll >>> 16) % 2 ? row.splice(0, shift) : row.splice(-shift);
-            if ((roll >>> 16) % 2) row.push(...moved); else row.unshift(...moved);
-            row.forEach((cell, j) => { if (cell[0] === "0" && hash(roll ^ j) % 3 === 0) cell[0] = "1"; });
-        });
-    }
+    applyGlitch(grid, e.glitch, t);
     return grid;
 }
-/* Only "0", "1" and spaces are emitted, so building HTML here is safe. */
-function faceHtml(face, t) {
-    const [r, g, b] = RGB[face];
-    return faceGrid(face, t).map(row => {
-        let html = "", run = "", runLevel = null;
+function faceColor([r, g, b], light, glow) {
+    const level = Math.round(Math.min(1, Math.max(0, light)) * 12) / 12;
+    const channel = c => glow ? (c * 0.6 + 255 * 0.4) * (0.5 + 0.5 * level) | 0 : c * (0.15 + 0.85 * level) | 0;
+    return `rgb(${channel(r)},${channel(g)},${channel(b)})`;
+}
+const escapeGlyph = c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c] ?? c);
+function faceHtml(face, t, rows = FACE_ROWS) {
+    const base = RGB[face];
+    return faceGrid(face, t, rows).map(row => {
+        let html = "", run = "", runColor = null;
         const flush = () => {
             if (!run) return;
-            if (runLevel === null) html += run;
-            else { const k = 0.12 + 0.88 * runLevel; html += `<span style="color:rgb(${r * k | 0},${g * k | 0},${b * k | 0})">${run}</span>`; }
+            html += runColor === null ? run : `<span style="color:${runColor}">${run}</span>`;
             run = "";
         };
-        for (const [glyph, light] of row) {
-            const level = glyph === " " ? null : Math.round(Math.min(1, light) * 12) / 12;
-            if (level !== runLevel) flush();
-            runLevel = level; run += glyph;
+        for (const [glyph, light, glow] of row) {
+            const color = glyph === " " ? null : faceColor(base, light, glow);
+            if (color !== runColor) flush();
+            runColor = color; run += escapeGlyph(glyph);
         }
         flush();
         return html;
@@ -325,6 +399,7 @@ function seconds(ms) { return ms == null ? "–" : (ms / 1000).toFixed(1) + "s";
 function renderSide() {
     const face = currentFace();
     $("face").innerHTML = faceHtml(face, state.tick);
+    if (!$("faceOverlay").hidden) $("faceBig").innerHTML = faceHtml(face, state.tick, FACE_BIG_ROWS);
     $("stateLabel").textContent = (state.busy ? "◌ " : "◆ ") + LABELS[face];
     $("stateLabel").style.color = COLORS[face];
     const rows = [];
@@ -336,6 +411,13 @@ function renderSide() {
         if (s.metrics) rows.push(["Tokens", `${s.metrics.prompt_eval_count ?? 0} → ${s.metrics.eval_count ?? 0}`]);
     }
     if (state.status) rows.push(["Model", state.status.model]);
+    const governor = state.status?.governor;
+    if (governor) {
+        const temp = governor.readings?.thermal?.package_c;
+        if (temp !== undefined) rows.push(["CPU", `${Math.round(temp)} °C`]);
+        rows.push(["Power", governor.level.toUpperCase()]);
+        for (const r of governor.restrictions || []) rows.push(["›", `${r.module}: ${r.reason}`]);
+    }
     const stats = $("stats");
     stats.replaceChildren(...rows.map(([k, v]) => { const d = document.createElement("div"); d.append(k.padEnd(8, " ")); const b = document.createElement("b"); b.textContent = v; d.append(b); return d; }));
 }
@@ -609,10 +691,13 @@ input.addEventListener("keydown", event => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); send(); }
 });
 document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !$("faceOverlay").hidden) { $("faceOverlay").hidden = true; return; }
     if (event.key === "Escape" && !$("memoryDialog").open) { if (state.busy) state.controller?.abort(); stopSpeaking(); }
 });
 sendButton.addEventListener("click", send);
 $("memoryButton").addEventListener("click", openMemory);
+$("face").addEventListener("click", () => { $("faceOverlay").hidden = false; });
+$("faceOverlay").addEventListener("click", () => { $("faceOverlay").hidden = true; });
 $("closeMemory").addEventListener("click", () => $("memoryDialog").close());
 for (const id of ["search", "voice"]) {
     const saved = localStorage.getItem(`jarvis.${id}`);
