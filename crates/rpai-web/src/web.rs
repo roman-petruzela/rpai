@@ -69,7 +69,7 @@ fn connect(app: Shared<App>, socket: Shared<Option<WebSocket>>) {
         let app = app.clone();
         let socket = socket.clone();
         Closure::<dyn FnMut()>::new(move || {
-            app.borrow_mut().scene.connected = false;
+            app.borrow_mut().set_connected(false);
             *socket.borrow_mut() = None;
             // Reconnect after a short pause.
             let app = app.clone();
@@ -134,7 +134,11 @@ pub fn run() {
     let key_socket = socket.clone();
     let on_key = move |event: KeyEvent| {
         let Some(key) = map_key(&event) else { return };
-        let actions = key_app.borrow_mut().handle_key(key);
+        let (actions, use_search) = {
+            let mut app = key_app.borrow_mut();
+            let actions = app.handle_key(key);
+            (actions, app.use_search)
+        };
         for action in actions {
             match action {
                 Action::Send(message) => send(
@@ -142,7 +146,7 @@ pub fn run() {
                     &ClientMsg::Chat {
                         message,
                         session_id: None,
-                        use_search: false,
+                        use_search,
                     },
                 ),
                 Action::Cancel => send(&key_socket, &ClientMsg::Cancel),

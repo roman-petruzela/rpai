@@ -119,6 +119,9 @@ impl Scene {
             self.canvas.text(cols - 16, 2 + i as i32, &line, DIM, 0.7);
         }
 
+        let search = if self.search_on { "web:on" } else { "web:off" };
+        self.canvas.text(cols - 16, 6, search, DIM, 0.6);
+
         // Event log, older lines fade.
         let count = self.logs.len().max(1) as f32;
         let lines: Vec<(String, bool)> = self

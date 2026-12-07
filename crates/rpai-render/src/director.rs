@@ -26,6 +26,8 @@ pub struct Director {
     hold: f32,
     /// Focus is kept while a tool call is running.
     pinned: bool,
+    /// State requested while the error look is still being held.
+    pending: Option<AssistantState>,
 }
 
 impl Default for Director {
@@ -42,10 +44,22 @@ impl Director {
             focus: None,
             hold: 0.0,
             pinned: false,
+            pending: None,
         }
     }
 
+    /// The error look stays at least this long before the next state shows.
+    const ERROR_HOLD: f32 = 3.0;
+
     pub fn set_state(&mut self, state: AssistantState) {
+        if self.state == AssistantState::Error
+            && state != AssistantState::Error
+            && self.state_time < Self::ERROR_HOLD
+        {
+            self.pending = Some(state);
+            return;
+        }
+        self.pending = None;
         if state != self.state {
             self.state = state;
             self.state_time = 0.0;
@@ -66,6 +80,11 @@ impl Director {
 
     pub fn tick(&mut self, dt: f32) {
         self.state_time += dt;
+        if let Some(next) = self.pending {
+            if self.state_time >= Self::ERROR_HOLD {
+                self.set_state(next);
+            }
+        }
         if !self.pinned && self.focus.is_some() {
             self.hold -= dt;
             if self.hold <= 0.0 {
@@ -145,6 +164,16 @@ mod tests {
         d.release(0.5);
         d.tick(0.6);
         assert_eq!(d.focus(), None);
+    }
+
+    #[test]
+    fn error_look_is_held() {
+        let mut d = Director::new();
+        d.set_state(AssistantState::Error);
+        d.set_state(AssistantState::Idle);
+        assert_eq!(d.state, AssistantState::Error);
+        d.tick(3.1);
+        assert_eq!(d.state, AssistantState::Idle);
     }
 
     #[test]

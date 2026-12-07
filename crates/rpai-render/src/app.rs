@@ -38,16 +38,25 @@ pub struct App {
     cursor: usize,
     busy: bool,
     pub show_help: bool,
+    /// Permits (does not force) a web search for the next messages.
+    pub use_search: bool,
+    pub session: String,
 }
 
 impl App {
     pub fn new(seed: u64, cols: usize, rows: usize) -> Self {
         Self {
-            scene: Scene::new(seed, cols, rows),
+            scene: {
+                let mut scene = Scene::new(seed, cols, rows);
+                scene.search_on = true;
+                scene
+            },
             input: Vec::new(),
             cursor: 0,
             busy: false,
             show_help: false,
+            use_search: true,
+            session: "default".into(),
         }
     }
 
@@ -57,10 +66,18 @@ impl App {
 
     /// Feeds a server message into the scene and the chat transcript.
     pub fn apply(&mut self, message: &ServerMsg) {
+        if let ServerMsg::Snapshot(snapshot) = message {
+            // A fresh snapshot means we may have missed the end of an answer.
+            if snapshot.state == rpai_proto::AssistantState::Idle {
+                self.busy = false;
+                self.scene.chat.finish();
+            }
+        }
         if let ServerMsg::Event(envelope) = message {
+            let own = format!("chat:{}", self.session);
             match &envelope.event {
-                Event::Token { text } => self.scene.chat.push_token(text),
-                Event::Done { .. } => {
+                Event::Token { text, stream } if *stream == own => self.scene.chat.push_token(text),
+                Event::Done { stream, .. } if *stream == own => {
                     self.scene.chat.finish();
                     self.busy = false;
                 }
@@ -72,6 +89,15 @@ impl App {
             }
         }
         self.scene.apply(message);
+    }
+
+    /// Call when the transport connects or drops.
+    pub fn set_connected(&mut self, up: bool) {
+        self.scene.connected = up;
+        if !up {
+            self.busy = false;
+            self.scene.chat.finish();
+        }
     }
 
     fn sync_prompt(&mut self) {
@@ -134,6 +160,10 @@ impl App {
             }
             Key::Ctrl('c') | Key::Ctrl('q') => actions.push(Action::Quit),
             Key::Ctrl('l') => self.scene.chat.clear(),
+            Key::Ctrl('s') => {
+                self.use_search = !self.use_search;
+                self.scene.search_on = self.use_search;
+            }
             Key::Ctrl('y') => {
                 if let Some(last) = self.scene.chat.last_assistant() {
                     actions.push(Action::Copy(last.to_string()));
@@ -197,7 +227,10 @@ mod tests {
         app.handle_key(Key::Enter);
         app.apply(&ServerMsg::Event(rpai_proto::Envelope {
             seq: 1,
-            event: Event::Done { ok: true },
+            event: Event::Done {
+                ok: true,
+                stream: "chat:default".into(),
+            },
         }));
         assert!(!app.busy());
     }

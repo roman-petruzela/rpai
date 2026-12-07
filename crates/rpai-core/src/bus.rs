@@ -109,7 +109,10 @@ mod tests {
         bus.emit(Event::StateChanged {
             state: AssistantState::Thinking,
         });
-        bus.emit(Event::Token { text: "a".into() });
+        bus.emit(Event::Token {
+            text: "a".into(),
+            stream: String::new(),
+        });
         assert_eq!(rx.recv().await.map(|e| e.seq), Ok(1));
         assert_eq!(rx.recv().await.map(|e| e.seq), Ok(2));
         assert_eq!(bus.live().state, AssistantState::Thinking);
@@ -121,7 +124,10 @@ mod tests {
         let bus = EventBus::new();
         let (_, mut rx) = bus.subscribe();
         for _ in 0..(CAPACITY + 10) {
-            bus.emit(Event::Token { text: "x".into() });
+            bus.emit(Event::Token {
+                text: "x".into(),
+                stream: String::new(),
+            });
         }
         assert!(matches!(
             rx.recv().await,
@@ -132,6 +138,12 @@ mod tests {
     #[test]
     fn emit_without_subscribers_is_fine() {
         let bus = EventBus::new();
-        assert_eq!(bus.emit(Event::Token { text: "x".into() }), 1);
+        assert_eq!(
+            bus.emit(Event::Token {
+                text: "x".into(),
+                stream: String::new()
+            }),
+            1
+        );
     }
 }

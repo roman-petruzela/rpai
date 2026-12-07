@@ -238,7 +238,7 @@ pub async fn run(options: Options) -> io::Result<()> {
                 }
             }
             Some(message) = in_rx.recv() => app.apply(&message),
-            Some(up) = status_rx.recv() => app.scene.connected = up,
+            Some(up) = status_rx.recv() => app.set_connected(up),
             Some(event) = events.next() => {
                 let Ok(event) = event else { continue };
                 match event {
@@ -251,7 +251,7 @@ pub async fn run(options: Options) -> io::Result<()> {
                                         let _ = out_tx.send(ClientMsg::Chat {
                                             message,
                                             session_id: Some(options.session.clone()),
-                                            use_search: false,
+                                            use_search: app.use_search,
                                         });
                                     }
                                     Action::Cancel => { let _ = out_tx.send(ClientMsg::Cancel); }

@@ -6,7 +6,7 @@ Branch: `v2`. Read this at the start of every session.
 - [x] 0 Setup (branch, agents, docs)
 - [x] 1 Foundation: workspace split, proto, event bus + Snapshot/seq/lag recovery, TOML config + RPAI_* env, graph schema + migration (v4), WS endpoint, clap CLI (`serve`, `doctor`, `init`), JARVIS removed, legacy DB import
   - Deferred: `LlmProvider` trait + OpenAI-compat + mock (start of phase 5, needs tool calling), argon2 password login + session tokens (phase 6; bearer token auth works now), `rpai tui` subcommand (phase 2)
-- [x] 2 Renderer MVP: `rpai-render` (braille canvas, graph physics, camera, director, pulses, HUD, chat panel, input layer), `rpai-tui` over WebSocket, `rpai-web` Ratzilla shell (wasm checked in CI only), CI workflow
+- [~] 2 Renderer MVP (partial: end-to-end chat answer and web client runtime still unverified): `rpai-render` (braille canvas, graph physics, camera, director, pulses, HUD, chat panel, input layer), `rpai-tui` over WebSocket, `rpai-web` Ratzilla shell (wasm checked in CI only), CI workflow
 - [x] 3 Head (SDF raymarch, expressions, monocle, collar, bow), nerve fibers with port assignment, director moods, calm glitch, boot sequence. Visual polish was checked only via `tools/ansi2png.py` frame dumps; needs a human look on a real terminal.
 - [ ] 4 Memory graph, curator, recall, consolidation, UI
 - [ ] 5 Agent, tools, sandbox, tasks, approvals

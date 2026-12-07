@@ -94,6 +94,8 @@ pub struct Scene {
     pub host: String,
     pub model: String,
     pub connected: bool,
+    /// Web search is permitted for outgoing messages (shown in the HUD).
+    pub search_on: bool,
     pub metrics: Metrics,
     pub logs: Vec<LogLine>,
     /// Latest streamed answer text, shown on the prompt line.
@@ -161,6 +163,7 @@ impl Scene {
             host: "localhost".into(),
             model: String::new(),
             connected: false,
+            search_on: false,
             metrics: Metrics::default(),
             logs: Vec::new(),
             speak_tail: String::new(),
@@ -273,7 +276,7 @@ impl Scene {
                     self.speak_tail.clear();
                 }
             }
-            Event::Token { text } => {
+            Event::Token { text, .. } => {
                 self.token_times.push(self.t);
                 self.speak_tail.push_str(text);
                 let excess = self.speak_tail.chars().count().saturating_sub(400);

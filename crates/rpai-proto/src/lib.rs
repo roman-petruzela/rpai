@@ -85,10 +85,15 @@ pub enum Event {
     },
     Token {
         text: String,
+        /// Origin of the text: `chat:<session>` or `task:<id>`.
+        #[serde(default)]
+        stream: String,
     },
     /// A chat answer finished (or was interrupted).
     Done {
         ok: bool,
+        #[serde(default)]
+        stream: String,
     },
     ToolCallStarted {
         tool: String,

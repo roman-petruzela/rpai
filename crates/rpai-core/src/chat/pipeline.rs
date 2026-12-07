@@ -41,14 +41,16 @@ pub struct ChatInput {
 struct Sink {
     sender: mpsc::Sender<ChatEvent>,
     bus: EventBus,
+    stream: String,
     tool_open: AtomicBool,
 }
 
 impl Sink {
-    fn new(sender: mpsc::Sender<ChatEvent>, bus: EventBus) -> Self {
+    fn new(sender: mpsc::Sender<ChatEvent>, bus: EventBus, stream: String) -> Self {
         Self {
             sender,
             bus,
+            stream,
             tool_open: AtomicBool::new(false),
         }
     }
@@ -83,7 +85,10 @@ impl Sink {
                 self.bus.emit(ProtoEvent::StateChanged { state: mapped });
             }
             ChatEvent::Token(text) => {
-                self.bus.emit(ProtoEvent::Token { text: text.clone() });
+                self.bus.emit(ProtoEvent::Token {
+                    text: text.clone(),
+                    stream: self.stream.clone(),
+                });
             }
             ChatEvent::Log(text) => self.bus.log("core", text.clone()),
             ChatEvent::Sources(sources) => {
@@ -99,6 +104,11 @@ impl Sink {
                 }
                 self.bus.emit(ProtoEvent::Done {
                     ok: summary.status == Completion::Complete,
+                    stream: self.stream.clone(),
+                });
+                // Whatever the outcome, the assistant is idle again.
+                self.bus.emit(ProtoEvent::StateChanged {
+                    state: ProtoState::Idle,
                 });
             }
             ChatEvent::Error(message) => {
@@ -131,9 +141,10 @@ impl Sink {
 
 pub fn spawn(state: AppState, input: ChatInput, sender: mpsc::Sender<ChatEvent>) {
     let bus = state.bus.clone();
+    let stream = format!("chat:{}", input.session_id);
     let request_id = REQUEST_COUNTER.fetch_add(1, Ordering::Relaxed);
     let span = tracing::info_span!("chat", req = request_id);
-    tokio::spawn(run(state, input, Sink::new(sender, bus), request_id).instrument(span));
+    tokio::spawn(run(state, input, Sink::new(sender, bus, stream), request_id).instrument(span));
 }
 
 async fn run(state: AppState, input: ChatInput, sink: Sink, request_id: u64) {
