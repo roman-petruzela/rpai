@@ -7,7 +7,7 @@ use crate::{
     bus::EventBus,
     config::Config,
     db::Db,
-    llm::{LlmScheduler, OllamaClient},
+    llm::{LlmProvider, LlmScheduler, OllamaClient, Roles},
     memory::MemoryQueue,
     modules::{builtin::BuiltinEnv, Governor, ProcessRuntime, Registry, RegistryOptions},
 };
@@ -17,7 +17,8 @@ pub struct AppState {
     pub config: Arc<Config>,
     pub db: Db,
     pub bus: EventBus,
-    pub llm: OllamaClient,
+    pub llm: Arc<dyn LlmProvider>,
+    pub roles: Roles,
     pub scheduler: Arc<LlmScheduler>,
     pub memory: MemoryQueue,
     pub modules: Arc<Registry>,
@@ -35,7 +36,19 @@ impl AppState {
             .read_timeout(config.ollama.idle_timeout)
             .build()?;
 
-        let llm = OllamaClient::new(http.clone(), config.ollama.clone());
+        let llm: Arc<dyn LlmProvider> =
+            Arc::new(OllamaClient::new(http.clone(), config.ollama.clone()));
+        Self::with_provider(config, db, http, llm).await
+    }
+
+    /// Builds the state around any provider (used by tests with the mock).
+    pub async fn with_provider(
+        config: Config,
+        db: Db,
+        http: reqwest::Client,
+        llm: Arc<dyn LlmProvider>,
+    ) -> Result<Self, reqwest::Error> {
+        let roles = Roles::from_config(llm.clone(), &config.ollama);
         let scheduler = Arc::new(LlmScheduler::new(config.ollama.concurrency));
 
         let modules = Arc::new(
@@ -61,7 +74,7 @@ impl AppState {
         let memory = if config.memory.auto_analysis {
             MemoryQueue::start(
                 db.clone(),
-                llm.clone(),
+                roles.clone(),
                 scheduler.clone(),
                 governor.clone(),
                 config.memory.queue_capacity,
@@ -76,6 +89,7 @@ impl AppState {
             db,
             bus: EventBus::new(),
             llm,
+            roles,
             scheduler,
             memory,
             modules,

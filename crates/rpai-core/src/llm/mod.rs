@@ -2,9 +2,12 @@
 
 mod client;
 mod ndjson;
+mod provider;
 mod scheduler;
 
 pub use client::{
-    seconds, ChatParams, LlmError, Message, OllamaClient, OllamaMetrics, Options, StreamEvent,
+    seconds, ChatParams, ChatStream, LlmError, Message, OllamaClient, OllamaMetrics, Options,
+    StreamEvent, ToolCall, ToolFunction, ToolSpec,
 };
+pub use provider::{LlmProvider, MockProvider, MockReply, Role, Roles};
 pub use scheduler::LlmScheduler;

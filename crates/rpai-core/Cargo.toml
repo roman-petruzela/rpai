@@ -16,6 +16,7 @@ scraper.workspace = true
 bytes.workspace = true
 tracing.workspace = true
 toml = "1.2.3"
+async-trait = "0.1.92"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

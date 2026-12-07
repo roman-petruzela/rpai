@@ -15,6 +15,25 @@ const HEALTH_TIMEOUT: Duration = Duration::from_secs(3);
 pub struct Message {
     pub role: String,
     pub content: String,
+    /// Tool calls requested by the assistant (role `assistant`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_calls: Vec<ToolCall>,
+    /// Name of the tool that produced this message (role `tool`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_name: Option<String>,
+}
+
+/// A tool invocation requested by the model.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ToolCall {
+    pub function: ToolFunction,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ToolFunction {
+    pub name: String,
+    #[serde(default)]
+    pub arguments: serde_json::Value,
 }
 
 impl Message {
@@ -22,6 +41,8 @@ impl Message {
         Self {
             role: role.to_string(),
             content: content.into(),
+            tool_calls: Vec::new(),
+            tool_name: None,
         }
     }
 }
@@ -47,7 +68,9 @@ struct ChatBody<'a> {
     keep_alive: &'a str,
     options: Options,
     #[serde(skip_serializing_if = "Option::is_none")]
-    format: Option<&'a str>,
+    format: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tools: Vec<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -69,6 +92,8 @@ struct StreamChunk {
 struct ChunkMessage {
     #[serde(default)]
     content: String,
+    #[serde(default)]
+    tool_calls: Vec<ToolCall>,
 }
 
 /// Timing data reported by Ollama in the final `done: true` object.
@@ -148,8 +173,32 @@ fn describe(error: &reqwest::Error) -> String {
     text
 }
 
+/// A tool the model may call.
+#[derive(Clone, Debug)]
+pub struct ToolSpec {
+    pub name: String,
+    pub description: String,
+    /// JSON schema of the arguments object.
+    pub parameters: serde_json::Value,
+}
+
+impl ToolSpec {
+    fn to_ollama(&self) -> serde_json::Value {
+        serde_json::json!({
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": self.description,
+                "parameters": self.parameters,
+            }
+        })
+    }
+}
+
 pub enum StreamEvent {
     Token(String),
+    /// The model asks to call a tool.
+    ToolCall(ToolCall),
     Done(OllamaMetrics),
 }
 
@@ -163,6 +212,8 @@ pub struct ChatStream {
     error: Option<LlmError>,
     pub chunks: u64,
     pub malformed_lines: u64,
+    /// Events from a non-Ollama provider (or a mock); bypasses NDJSON decoding.
+    generic: Option<BoxStream<'static, Result<StreamEvent, LlmError>>>,
 }
 
 impl ChatStream {
@@ -176,12 +227,23 @@ impl ChatStream {
             error: None,
             chunks: 0,
             malformed_lines: 0,
+            generic: None,
         }
+    }
+
+    /// Wraps any event stream so other providers share the same consumer code.
+    pub fn from_events(events: BoxStream<'static, Result<StreamEvent, LlmError>>) -> Self {
+        let mut stream = Self::new(futures_util::stream::empty().boxed());
+        stream.generic = Some(events);
+        stream
     }
 
     /// Returns the next event, `None` after `Done`, or an error when the
     /// stream fails or ends without completing.
     pub async fn next(&mut self) -> Option<Result<StreamEvent, LlmError>> {
+        if let Some(events) = self.generic.as_mut() {
+            return events.next().await;
+        }
         loop {
             if let Some(event) = self.pending.pop_front() {
                 if matches!(event, StreamEvent::Done(_)) {
@@ -248,6 +310,9 @@ impl ChatStream {
             if !message.content.is_empty() {
                 self.pending.push_back(StreamEvent::Token(message.content));
             }
+            for call in message.tool_calls {
+                self.pending.push_back(StreamEvent::ToolCall(call));
+            }
         }
         if chunk.done {
             self.pending.push_back(StreamEvent::Done(OllamaMetrics {
@@ -285,6 +350,9 @@ pub struct ChatParams<'a> {
     pub messages: &'a [Message],
     pub options: Options,
     pub json_format: bool,
+    /// JSON schema for structured output (takes precedence over `json_format`).
+    pub schema: Option<serde_json::Value>,
+    pub tools: &'a [ToolSpec],
 }
 
 impl OllamaClient {
@@ -321,7 +389,11 @@ impl OllamaClient {
             stream: true,
             keep_alive: &self.config.keep_alive,
             options: params.options,
-            format: params.json_format.then_some("json"),
+            format: params
+                .schema
+                .clone()
+                .or_else(|| params.json_format.then(|| "json".into())),
+            tools: params.tools.iter().map(ToolSpec::to_ollama).collect(),
         };
 
         let response = self
@@ -351,19 +423,20 @@ impl OllamaClient {
         while let Some(event) = stream.next().await {
             match event? {
                 StreamEvent::Token(token) => text.push_str(&token),
+                StreamEvent::ToolCall(_) => {}
                 StreamEvent::Done(_) => return Ok(text),
             }
         }
         Err(LlmError::Incomplete)
     }
 
-    pub async fn embed(&self, input: &str) -> Result<Vec<f32>, LlmError> {
+    pub async fn embed(&self, model: &str, input: &str) -> Result<Vec<f32>, LlmError> {
         let response = self
             .http
             .post(self.url("api/embed"))
             .timeout(EMBED_TIMEOUT)
             .json(&serde_json::json!({
-                "model": self.config.embedding_model,
+                "model": model,
                 "input": input,
                 "keep_alive": self.config.keep_alive,
             }))
@@ -432,6 +505,7 @@ mod tests {
         while let Some(event) = stream.next().await {
             match event {
                 Ok(StreamEvent::Token(token)) => text.push_str(&token),
+                Ok(StreamEvent::ToolCall(_)) => {}
                 Ok(StreamEvent::Done(metrics)) => {
                     assert!(stream.next().await.is_none(), "events after done");
                     return (text, Ok(metrics.eval_count));

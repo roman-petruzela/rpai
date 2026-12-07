@@ -11,7 +11,7 @@ use tokio::sync::mpsc;
 use super::{curator, filter};
 use crate::{
     db::Db,
-    llm::{LlmScheduler, OllamaClient},
+    llm::{LlmScheduler, Roles},
     modules::{Governor, PowerLevel},
 };
 
@@ -34,14 +34,14 @@ impl MemoryQueue {
 
     pub fn start(
         db: Db,
-        llm: OllamaClient,
+        roles: Roles,
         scheduler: Arc<LlmScheduler>,
         governor: Governor,
         capacity: usize,
         idle_delay: Duration,
     ) -> Self {
         let (sender, receiver) = mpsc::channel(capacity);
-        tokio::spawn(run(receiver, db, llm, scheduler, governor, idle_delay));
+        tokio::spawn(run(receiver, db, roles, scheduler, governor, idle_delay));
         Self {
             sender: Some(sender),
         }
@@ -77,7 +77,7 @@ impl MemoryQueue {
 async fn run(
     mut receiver: mpsc::Receiver<Job>,
     db: Db,
-    llm: OllamaClient,
+    roles: Roles,
     scheduler: Arc<LlmScheduler>,
     governor: Governor,
     idle_delay: Duration,
@@ -110,7 +110,7 @@ async fn run(
             biased;
             _ = scheduler.interactive_started() => None,
             _ = governor.wait_above(PowerLevel::Normal) => None,
-            result = curator::analyze(&db, &llm, &job.message) => Some(result),
+            result = curator::analyze(&db, &roles, &job.message) => Some(result),
         };
         drop(permit);
 

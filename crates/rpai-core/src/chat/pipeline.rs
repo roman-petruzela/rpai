@@ -21,7 +21,7 @@ use super::{
 use crate::{
     bus::EventBus,
     db::MessageStatus,
-    llm::{ChatParams, LlmError, Message, StreamEvent},
+    llm::{LlmError, Message, StreamEvent},
     memory,
     modules::{ContextRequest, ContextSection, PowerLevel, Progress},
     state::AppState,
@@ -270,7 +270,7 @@ async fn recall_memories(
     }
     match memory::recall(
         &state.db,
-        &state.llm,
+        &state.roles,
         &input.message,
         state.config.memory.recall_limit,
     )
@@ -426,8 +426,8 @@ async fn generate(
     ))
     .await;
 
-    let llm = &state.llm;
-    let mut options = llm.base_options();
+    let role = &state.roles.chat;
+    let mut options = role.base.clone();
     if state.governor.level() == PowerLevel::Reduced {
         let limit = state.config.modules.reduced_max_tokens;
         options.num_predict = Some(limit);
@@ -438,14 +438,8 @@ async fn generate(
         .await;
     }
     let http_started = Instant::now();
-    let params = ChatParams {
-        model: &llm.config().chat_model,
-        messages: &messages,
-        options,
-        json_format: false,
-    };
     let mut stream = tokio::select! {
-        result = llm.chat_stream(params) => match result {
+        result = role.stream(&messages, options, &[]) => match result {
             Ok(stream) => stream,
             Err(error) => {
                 generation.outcome = Outcome::Failed(error);
@@ -474,6 +468,8 @@ async fn generate(
             event = stream.next() => event,
         };
         match event {
+            // Plain chat offers no tools; ignore stray calls.
+            Some(Ok(StreamEvent::ToolCall(_))) => {}
             Some(Ok(StreamEvent::Token(token))) => {
                 if generation.first_token_ms.is_none() {
                     let ms = started.elapsed().as_millis();

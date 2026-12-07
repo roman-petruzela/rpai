@@ -5,7 +5,7 @@ use serde::Deserialize;
 use super::{filter, store};
 use crate::{
     db::Db,
-    llm::{ChatParams, Message, OllamaClient, Options},
+    llm::{Message, Options, Roles},
 };
 
 const MIN_CONFIDENCE: f32 = 0.8;
@@ -62,11 +62,11 @@ pub struct CuratorReport {
     pub forgotten: usize,
 }
 
-pub async fn analyze(db: &Db, llm: &OllamaClient, message: &str) -> Result<CuratorReport, String> {
+pub async fn analyze(db: &Db, roles: &Roles, message: &str) -> Result<CuratorReport, String> {
     let cleaned = crate::text::truncate_chars(&filter::strip_quoted(message), MAX_ANALYZED_CHARS);
     let forget_requested = filter::is_forget_request(&cleaned);
 
-    let related = store::recall(db, llm, &cleaned, RELATED_MEMORIES).await?;
+    let related = store::recall(db, roles, &cleaned, RELATED_MEMORIES).await?;
     let existing: Vec<_> = related
         .iter()
         .map(|m| serde_json::json!({ "key": m.record.key, "content": m.record.content }))
@@ -85,15 +85,11 @@ pub async fn analyze(db: &Db, llm: &OllamaClient, message: &str) -> Result<Curat
     let options = Options {
         temperature: Some(0.0),
         num_predict: Some(400),
-        ..llm.base_options()
+        ..roles.curator.base.clone()
     };
-    let raw = llm
-        .chat_complete(ChatParams {
-            model: &llm.config().memory_model,
-            messages: &messages,
-            options,
-            json_format: true,
-        })
+    let raw = roles
+        .curator
+        .complete(&messages, options, None)
         .await
         .map_err(|e| e.to_string())?;
     let output: CuratorOutput =
@@ -125,7 +121,7 @@ pub async fn analyze(db: &Db, llm: &OllamaClient, message: &str) -> Result<Curat
         }
         match store::upsert(
             db,
-            llm,
+            roles,
             &candidate.key,
             &candidate.category,
             &candidate.content,

@@ -3,7 +3,7 @@
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
 
-use crate::{db::Db, llm::OllamaClient};
+use crate::{db::Db, llm::Roles};
 
 /// Minimum cosine similarity for a memory to be considered relevant.
 const MIN_SIMILARITY: f32 = 0.45;
@@ -142,18 +142,19 @@ fn rank(stored: Vec<Embedded>, query: &[f32], threshold: f32, limit: usize) -> V
 /// Returns memories relevant to `query`, most relevant first.
 pub async fn recall(
     db: &Db,
-    llm: &OllamaClient,
+    roles: &Roles,
     query: &str,
     limit: usize,
 ) -> Result<Vec<MemoryMatch>, String> {
     if query.trim().is_empty() || limit == 0 {
         return Ok(Vec::new());
     }
-    let stored = load_embedded(db, &llm.config().embedding_model).await?;
+    let stored = load_embedded(db, &roles.embeddings.model).await?;
     if stored.is_empty() {
         return Ok(Vec::new());
     }
-    let query = llm
+    let query = roles
+        .embeddings
         .embed(&format!("search_query: {query}"))
         .await
         .map_err(|e| e.to_string())?;
@@ -164,7 +165,7 @@ pub async fn recall(
 /// near-identical meaning, so facts are refreshed instead of duplicated.
 pub async fn upsert(
     db: &Db,
-    llm: &OllamaClient,
+    roles: &Roles,
     key: &str,
     category: &str,
     content: &str,
@@ -181,8 +182,9 @@ pub async fn upsert(
         return Err("memory confidence out of range".into());
     }
 
-    let model = llm.config().embedding_model.clone();
-    let embedding = llm
+    let model = roles.embeddings.model.clone();
+    let embedding = roles
+        .embeddings
         .embed(&format!("search_document: {content}"))
         .await
         .map_err(|e| e.to_string())?;
