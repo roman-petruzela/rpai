@@ -7,7 +7,7 @@
 //! Chat templates such as llama3.1 merge all system messages into one block at
 //! the top, so a separate system message would invalidate the whole prefix.
 
-use crate::{llm::Message, memory::MemoryMatch, modules::ContextSection};
+use crate::{graph::recall::Recalled, llm::Message, modules::ContextSection};
 
 /// Upper bound for one module's section, to keep prompt evaluation fast.
 const MAX_SECTION_CHARS: usize = 2500;
@@ -56,7 +56,7 @@ pub fn system_prompt(name: &str, profile: &[(String, String)], today: &str) -> S
 }
 
 pub struct TurnContext {
-    pub memories: Vec<MemoryMatch>,
+    pub memories: Vec<Recalled>,
     pub projects: Vec<String>,
     /// Reference material from context modules (web search, plugins).
     pub sections: Vec<ContextSection>,
@@ -67,14 +67,9 @@ impl TurnContext {
         let mut sections = Vec::new();
 
         if !self.memories.is_empty() {
-            let lines: Vec<String> = self
-                .memories
-                .iter()
-                .map(|m| format!("- [{}] {}", m.record.category, m.record.content))
-                .collect();
             sections.push(format!(
-                "Long-term memories about the user:\n{}",
-                lines.join("\n")
+                "Long-term memory (knowledge graph):\n{}",
+                crate::graph::recall::summarize(&self.memories).trim_end()
             ));
         }
 

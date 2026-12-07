@@ -1,9 +1,6 @@
-//! Long-term memory: storage, recall, automatic curation and its scheduling.
+//! Long-term memory scheduling. The knowledge itself lives in [`crate::graph`].
 
-mod curator;
 mod filter;
-mod store;
 mod worker;
 
-pub use store::{delete_by_id, list, recall, MemoryMatch, MemoryRecord};
 pub use worker::MemoryQueue;

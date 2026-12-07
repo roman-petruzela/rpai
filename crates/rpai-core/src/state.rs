@@ -7,6 +7,7 @@ use crate::{
     bus::EventBus,
     config::Config,
     db::Db,
+    graph::store::Knowledge,
     llm::{LlmProvider, LlmScheduler, OllamaClient, Roles},
     memory::MemoryQueue,
     modules::{builtin::BuiltinEnv, Governor, ProcessRuntime, Registry, RegistryOptions},
@@ -19,6 +20,7 @@ pub struct AppState {
     pub bus: EventBus,
     pub llm: Arc<dyn LlmProvider>,
     pub roles: Roles,
+    pub knowledge: Knowledge,
     pub scheduler: Arc<LlmScheduler>,
     pub memory: MemoryQueue,
     pub modules: Arc<Registry>,
@@ -49,6 +51,7 @@ impl AppState {
         llm: Arc<dyn LlmProvider>,
     ) -> Result<Self, reqwest::Error> {
         let roles = Roles::from_config(llm.clone(), &config.ollama);
+        let bus = EventBus::new();
         let scheduler = Arc::new(LlmScheduler::new(config.ollama.concurrency));
 
         let modules = Arc::new(
@@ -71,10 +74,10 @@ impl AppState {
         );
         let governor = Governor::start(modules.clone(), config.modules.governor_interval);
 
+        let knowledge = Knowledge::new(db.clone(), roles.clone(), bus.clone());
         let memory = if config.memory.auto_analysis {
             MemoryQueue::start(
-                db.clone(),
-                roles.clone(),
+                knowledge.clone(),
                 scheduler.clone(),
                 governor.clone(),
                 config.memory.queue_capacity,
@@ -87,9 +90,10 @@ impl AppState {
         Ok(Self {
             config: Arc::new(config),
             db,
-            bus: EventBus::new(),
+            bus,
             llm,
             roles,
+            knowledge,
             scheduler,
             memory,
             modules,

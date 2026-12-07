@@ -380,6 +380,14 @@ impl Knowledge {
         Ok(created)
     }
 
+    pub async fn find_by_name(&self, name: &str) -> Result<Option<NodeId>, String> {
+        let name = name.trim().to_string();
+        self.db
+            .call(move |c| Ok(find_exact(c, &name)?))
+            .await
+            .map_err(|e| e.to_string())
+    }
+
     pub async fn forget_entity(&self, id: NodeId) -> Result<bool, String> {
         let removed = self
             .db

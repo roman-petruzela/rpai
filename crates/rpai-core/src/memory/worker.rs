@@ -8,10 +8,10 @@
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 use tokio::sync::mpsc;
 
-use super::{curator, filter};
+use super::filter;
 use crate::{
-    db::Db,
-    llm::{LlmScheduler, Roles},
+    graph::store::Knowledge,
+    llm::LlmScheduler,
     modules::{Governor, PowerLevel},
 };
 
@@ -33,15 +33,14 @@ impl MemoryQueue {
     }
 
     pub fn start(
-        db: Db,
-        roles: Roles,
+        knowledge: Knowledge,
         scheduler: Arc<LlmScheduler>,
         governor: Governor,
         capacity: usize,
         idle_delay: Duration,
     ) -> Self {
         let (sender, receiver) = mpsc::channel(capacity);
-        tokio::spawn(run(receiver, db, roles, scheduler, governor, idle_delay));
+        tokio::spawn(run(receiver, knowledge, scheduler, governor, idle_delay));
         Self {
             sender: Some(sender),
         }
@@ -76,15 +75,19 @@ impl MemoryQueue {
 
 async fn run(
     mut receiver: mpsc::Receiver<Job>,
-    db: Db,
-    roles: Roles,
+    knowledge: Knowledge,
     scheduler: Arc<LlmScheduler>,
     governor: Governor,
     idle_delay: Duration,
 ) {
     let mut pending: VecDeque<Job> = VecDeque::new();
+    let mut dirty = false;
     loop {
         if pending.is_empty() {
+            if dirty {
+                dirty = false;
+                sleep_consolidate(&knowledge, &scheduler, &governor, idle_delay).await;
+            }
             match receiver.recv().await {
                 Some(job) => pending.push_back(job),
                 None => return,
@@ -110,7 +113,12 @@ async fn run(
             biased;
             _ = scheduler.interactive_started() => None,
             _ = governor.wait_above(PowerLevel::Normal) => None,
-            result = curator::analyze(&db, &roles, &job.message) => Some(result),
+            result = knowledge.ingest(
+                "chat",
+                &job.message,
+                None,
+                filter::is_forget_request(&job.message),
+            ) => Some(result),
         };
         drop(permit);
 
@@ -124,15 +132,18 @@ async fn run(
                 pending.push_front(job);
             }
             None => tracing::warn!("memory analysis abandoned after repeated preemption"),
-            Some(Ok(report)) => tracing::info!(
-                created = report.created,
-                updated = report.updated,
-                unchanged = report.unchanged,
-                rejected = report.rejected,
-                forgotten = report.forgotten,
-                elapsed_s = started.elapsed().as_secs_f64(),
-                "memory analysis finished"
-            ),
+            Some(Ok(report)) => {
+                dirty = true;
+                tracing::info!(
+                    entities_created = report.entities_created,
+                    entities_matched = report.entities_matched,
+                    observations = report.observations,
+                    relations = report.relations,
+                    forgotten = report.forgotten,
+                    elapsed_s = started.elapsed().as_secs_f64(),
+                    "memory analysis finished"
+                );
+            }
             Some(Err(error)) => tracing::warn!(
                 %error,
                 elapsed_s = started.elapsed().as_secs_f64(),
@@ -140,4 +151,28 @@ async fn run(
             ),
         }
     }
+}
+
+/// Runs consolidation once the device is idle; abandoned (not retried) if
+/// chat or the governor needs the machine.
+async fn sleep_consolidate(
+    knowledge: &Knowledge,
+    scheduler: &Arc<LlmScheduler>,
+    governor: &Governor,
+    idle_delay: Duration,
+) {
+    governor.wait_at_most(PowerLevel::Normal).await;
+    scheduler.wait_for_idle(idle_delay).await;
+    let permit = scheduler.acquire().await;
+    tokio::select! {
+        biased;
+        _ = scheduler.interactive_started() => {}
+        _ = governor.wait_above(PowerLevel::Normal) => {}
+        result = knowledge.consolidate() => {
+            if let Err(error) = result {
+                tracing::warn!(%error, "memory consolidation failed");
+            }
+        }
+    }
+    drop(permit);
 }

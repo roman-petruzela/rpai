@@ -9,7 +9,13 @@ use std::path::Path;
 
 type Migration = fn(&Transaction<'_>) -> rusqlite::Result<()>;
 
-const MIGRATIONS: &[Migration] = &[baseline, history_status, module_settings, knowledge_graph];
+const MIGRATIONS: &[Migration] = &[
+    baseline,
+    history_status,
+    module_settings,
+    knowledge_graph,
+    legacy_observations,
+];
 
 pub fn latest_version() -> u32 {
     MIGRATIONS.len() as u32
@@ -273,6 +279,19 @@ fn knowledge_graph(tx: &Transaction<'_>) -> rusqlite::Result<()> {
         )?;
     }
     Ok(())
+}
+
+/// Version 5: every entity imported from the legacy tables gets an
+/// observation (its description with the copied embedding), so recall treats
+/// old and new knowledge the same way. The legacy tables are frozen.
+fn legacy_observations(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch(
+        "INSERT INTO observations (entity_id, content, embedding_model, embedding_json, source, confidence)
+         SELECT id, description, embedding_model, embedding_json, 'legacy', confidence
+         FROM entities
+         WHERE legacy_key IS NOT NULL AND description <> ''
+           AND NOT EXISTS (SELECT 1 FROM observations o WHERE o.entity_id = entities.id);",
+    )
 }
 
 #[cfg(test)]

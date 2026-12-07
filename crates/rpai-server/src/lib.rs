@@ -30,6 +30,18 @@ fn router(state: AppState) -> Router {
         .route("/history", get(api::history))
         .route("/memories", get(api::list_memories))
         .route("/memories/{id}", delete(api::delete_memory))
+        .route("/graph/nodes", get(api::graph_nodes))
+        .route(
+            "/graph/nodes/{id}",
+            get(api::graph_node)
+                .patch(api::graph_edit_node)
+                .delete(api::graph_delete_node),
+        )
+        .route(
+            "/graph/observations/{id}",
+            delete(api::graph_delete_observation),
+        )
+        .route("/graph/relations/{id}", delete(api::graph_delete_relation))
         .route("/profile", get(api::get_profile))
         .route(
             "/profile/{key}",

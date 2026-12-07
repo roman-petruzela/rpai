@@ -11,7 +11,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-use rpai_core::{memory, modules::GovernorState, state::AppState};
+use rpai_core::{modules::GovernorState, state::AppState};
 
 #[derive(Debug)]
 pub struct ApiError {
@@ -172,25 +172,123 @@ pub async fn history(
         .map_err(ApiError::internal)
 }
 
+/// Legacy memory list (used by the old web page): entities in the old record shape.
 pub async fn list_memories(
     State(state): State<AppState>,
-) -> Result<Json<Vec<memory::MemoryRecord>>, ApiError> {
-    memory::list(&state.db)
+) -> Result<Json<Vec<serde_json::Value>>, ApiError> {
+    let rows = state
+        .knowledge
+        .list_entities(None, 500)
         .await
-        .map(Json)
-        .map_err(ApiError::internal)
+        .map_err(ApiError::internal)?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|r| {
+                serde_json::json!({
+                    "id": r.id, "key": r.name, "category": r.category,
+                    "content": r.description, "confidence": r.confidence,
+                    "updated_at": r.updated_at
+                })
+            })
+            .collect(),
+    ))
 }
 
 pub async fn delete_memory(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
-    match memory::delete_by_id(&state.db, id).await {
-        Ok(true) => {
-            tracing::info!(memory_id = id, "memory deleted on request");
-            Ok(StatusCode::NO_CONTENT)
-        }
-        Ok(false) => Err(ApiError::not_found("Memory not found.")),
+    graph_delete_node(State(state), Path(id)).await
+}
+
+#[derive(Deserialize)]
+pub struct NodeQuery {
+    q: Option<String>,
+    #[serde(default = "default_node_limit")]
+    limit: usize,
+}
+
+fn default_node_limit() -> usize {
+    200
+}
+
+pub async fn graph_nodes(
+    State(state): State<AppState>,
+    Query(query): Query<NodeQuery>,
+) -> Result<Json<Vec<rpai_core::graph::browse::EntityRow>>, ApiError> {
+    state
+        .knowledge
+        .list_entities(
+            query.q.filter(|q| !q.trim().is_empty()),
+            query.limit.clamp(1, 1000),
+        )
+        .await
+        .map(Json)
+        .map_err(ApiError::internal)
+}
+
+pub async fn graph_node(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<rpai_core::graph::browse::EntityDetail>, ApiError> {
+    match state.knowledge.entity_detail(id).await {
+        Ok(Some(detail)) => Ok(Json(detail)),
+        Ok(None) => Err(ApiError::not_found("Node not found.")),
+        Err(error) => Err(ApiError::internal(error)),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct NodeEdit {
+    name: Option<String>,
+    description: Option<String>,
+}
+
+pub async fn graph_edit_node(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(edit): Json<NodeEdit>,
+) -> Result<StatusCode, ApiError> {
+    match state
+        .knowledge
+        .update_entity(id, edit.name, edit.description)
+        .await
+    {
+        Ok(true) => Ok(StatusCode::NO_CONTENT),
+        Ok(false) => Err(ApiError::not_found("Node not found.")),
+        Err(error) => Err(ApiError::internal(error)),
+    }
+}
+
+pub async fn graph_delete_node(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    match state.knowledge.forget_entity(id).await {
+        Ok(true) => Ok(StatusCode::NO_CONTENT),
+        Ok(false) => Err(ApiError::not_found("Node not found.")),
+        Err(error) => Err(ApiError::internal(error)),
+    }
+}
+
+pub async fn graph_delete_observation(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    match state.knowledge.delete_observation(id).await {
+        Ok(true) => Ok(StatusCode::NO_CONTENT),
+        Ok(false) => Err(ApiError::not_found("Observation not found.")),
+        Err(error) => Err(ApiError::internal(error)),
+    }
+}
+
+pub async fn graph_delete_relation(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    match state.knowledge.delete_relation(id).await {
+        Ok(true) => Ok(StatusCode::NO_CONTENT),
+        Ok(false) => Err(ApiError::not_found("Relation not found.")),
         Err(error) => Err(ApiError::internal(error)),
     }
 }

@@ -22,7 +22,6 @@ use crate::{
     bus::EventBus,
     db::MessageStatus,
     llm::{LlmError, Message, StreamEvent},
-    memory,
     modules::{ContextRequest, ContextSection, PowerLevel, Progress},
     state::AppState,
 };
@@ -264,17 +263,14 @@ async fn recall_memories(
     state: &AppState,
     input: &ChatInput,
     sink: &Sink,
-) -> Vec<memory::MemoryMatch> {
+) -> Vec<crate::graph::recall::Recalled> {
     if crate::text::is_smalltalk(&crate::text::fold(&input.message)) {
         return Vec::new();
     }
-    match memory::recall(
-        &state.db,
-        &state.roles,
-        &input.message,
-        state.config.memory.recall_limit,
-    )
-    .await
+    match state
+        .knowledge
+        .recall(&input.message, state.config.memory.recall_limit)
+        .await
     {
         Ok(memories) => {
             tracing::info!(count = memories.len(), "memory recall finished");

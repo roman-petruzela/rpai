@@ -1,5 +1,9 @@
 //! Read access to the knowledge graph for visual clients.
 
+pub mod browse;
+pub mod consolidate;
+pub mod curator;
+pub mod recall;
 pub mod redact;
 pub mod store;
 

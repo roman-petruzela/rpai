@@ -77,9 +77,9 @@ impl MockProvider {
         }
     }
 
-    /// Hashed bag-of-words embedding (dimension 32), L2-normalised.
+    /// Hashed bag-of-words embedding (dimension 256), L2-normalised.
     pub fn embed_text(input: &str) -> Vec<f32> {
-        let mut v = [0.0f32; 32];
+        let mut v = [0.0f32; 256];
         for word in input.to_lowercase().split(|c: char| !c.is_alphanumeric()) {
             if word.is_empty() {
                 continue;
@@ -88,7 +88,7 @@ impl MockProvider {
             for b in word.bytes() {
                 h = (h ^ u32::from(b)).wrapping_mul(16777619);
             }
-            v[(h % 32) as usize] += 1.0;
+            v[(h % 256) as usize] += 1.0;
         }
         let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-6);
         v.iter().map(|x| x / norm).collect()
