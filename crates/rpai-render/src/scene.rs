@@ -14,9 +14,13 @@ use crate::{
     color::{clamp, mix, ColorMode, Rgb, ICE, RED, WHITE},
     director::Director,
     graph::{EdgeKind, Graph},
+    head::{Head, HeadInput, Mood},
     i18n::Lang,
     rng::Rng,
 };
+
+/// Length of the boot sequence in seconds.
+pub const BOOT_LEN: f32 = 4.6;
 
 pub const STATE_COLORS: [(AssistantState, Rgb); 7] = [
     (AssistantState::Idle, [120.0, 210.0, 235.0]),
@@ -109,6 +113,18 @@ pub struct Scene {
     pub(crate) spark: Vec<f32>,
     spark_t: f32,
     pub(crate) frame: u64,
+    pub head: Head,
+    hub_screen: [(f32, f32); COUNT],
+    mood: Mood,
+    mood_timer: f32,
+    writing: bool,
+    /// 0 = low (head recomputed rarely), 1 = normal.
+    pub quality: u8,
+    /// Seconds since the boot sequence started; `None` before the first
+    /// snapshot arrives or when the intro is disabled.
+    pub(crate) boot: Option<f32>,
+    boot_done: bool,
+    pub intro: bool,
 }
 
 impl Scene {
@@ -162,6 +178,15 @@ impl Scene {
             spark: Vec::new(),
             spark_t: 0.0,
             frame: 0,
+            head: Head::new(),
+            hub_screen: [(0.0, 0.0); COUNT],
+            mood: Mood::None,
+            mood_timer: 0.0,
+            writing: false,
+            quality: 1,
+            boot: None,
+            boot_done: false,
+            intro: true,
         }
     }
 
@@ -200,6 +225,18 @@ impl Scene {
         self.model = s.model.clone();
         self.pulses.clear();
         self.shocks.clear();
+        if self.intro && self.boot.is_none() && !self.boot_done {
+            self.boot = Some(0.0);
+        }
+        self.boot_done = true;
+    }
+
+    pub fn booting(&self) -> bool {
+        self.boot.is_some()
+    }
+
+    pub fn skip_boot(&mut self) {
+        self.boot = None;
     }
 
     fn apply_envelope(&mut self, envelope: &Envelope) {
@@ -256,6 +293,8 @@ impl Scene {
                     category::index(category)
                 };
                 self.director.focus_on(cat, 2.0, true);
+                self.mood = Mood::Focused;
+                self.mood_timer = f32::MAX;
                 self.burst(cat, true, 4);
                 let hub = self.graph.hubs[cat];
                 self.graph.nodes[hub].flash = 1.6;
@@ -265,6 +304,8 @@ impl Scene {
                 tool, category, ok, ..
             } => {
                 self.director.release(1.5);
+                self.mood = Mood::None;
+                self.mood_timer = 0.0;
                 let cat = category::index(category);
                 self.burst(cat, true, 6);
                 self.log(
@@ -286,6 +327,8 @@ impl Scene {
                 }
                 let cat = first.unwrap_or(category::MEMORY);
                 self.director.focus_on(cat, 2.5, false);
+                self.mood = Mood::Satisfied;
+                self.mood_timer = 2.5;
                 self.burst(cat, false, 5);
                 let top = scores.iter().cloned().fold(0.0f32, f32::max);
                 self.log(
@@ -313,6 +356,9 @@ impl Scene {
                     life: 1.0,
                 });
                 self.director.focus_on(cat, 2.5, false);
+                self.mood = Mood::Satisfied;
+                self.mood_timer = 2.5;
+                self.writing = true;
                 self.burst(cat, false, 6);
                 self.log(format!("mem   + {label}"), false);
             }
@@ -359,6 +405,13 @@ impl Scene {
         let dt = dt.clamp(0.0, 0.1);
         self.t += dt;
         self.frame += 1;
+        if let Some(b) = self.boot.as_mut() {
+            *b += dt;
+            if *b > BOOT_LEN {
+                self.boot = None;
+                self.log("core  online", false);
+            }
+        }
         self.director.tick(dt);
         self.graph.advance(dt);
         self.graph.decay_flash(dt);
@@ -439,6 +492,18 @@ impl Scene {
         }
         self.shocks.retain(|s| s.life > 0.0);
 
+        // Head, mood and nerve fibers.
+        if self.mood_timer != f32::MAX {
+            self.mood_timer -= dt;
+            if self.mood_timer <= 0.0 {
+                self.mood = Mood::None;
+                self.writing = false;
+            }
+        }
+        if !self.lite {
+            self.head_step(dt);
+        }
+
         // Token rate from real token events.
         self.token_times.retain(|t| self.t - *t < 1.5);
         let measured = self.token_times.len() as f32 / 1.5;
@@ -450,6 +515,62 @@ impl Scene {
             if self.spark.len() > 24 {
                 self.spark.remove(0);
             }
+        }
+    }
+
+    fn head_input(&self) -> HeadInput {
+        let focus = self.director.focus().map(|c| self.hub_screen[c]);
+        let recent = self
+            .token_times
+            .iter()
+            .filter(|t| self.t - **t < 0.6)
+            .count() as f32;
+        HeadInput {
+            state: self.director.state,
+            mood: self.mood,
+            focus,
+            speech: (recent / 4.0).min(1.0),
+            canvas_w: self.canvas.width(),
+            canvas_h: self.canvas.height(),
+            hubs: self.hub_screen,
+        }
+    }
+
+    fn head_step(&mut self, dt: f32) {
+        let input = self.head_input();
+        let mut rng = self.rng.clone();
+        let hit = self.head.update(dt, &input, &mut rng);
+        // Nerve traffic follows the real flow of work.
+        let state = self.director.state;
+        let focus = self.director.focus();
+        let rate = match (state, focus) {
+            (AssistantState::Tool, Some(_)) => 4.0,
+            (_, Some(_)) if self.writing => 6.0,
+            (AssistantState::Thinking, _) => 9.0,
+            (AssistantState::Speaking, _) => 3.0,
+            (AssistantState::Error, _) => 0.8,
+            _ => 0.0,
+        };
+        if rate > 0.0 && rng.chance(rate * dt) {
+            match (state, focus) {
+                (AssistantState::Tool, Some(c)) => self.head.spawn_fiber(c, -1.0, 1.0),
+                (_, Some(c)) if self.writing => self.head.spawn_fiber(c, 1.0, 1.0),
+                (AssistantState::Thinking, _) => {
+                    let hub = rng.below(COUNT);
+                    let dir = if rng.chance(0.5) { 1.0 } else { -1.0 };
+                    self.head.spawn_fiber(hub, dir, rng.range(0.7, 1.2));
+                }
+                _ => {
+                    let hub = rng.below(COUNT);
+                    self.head.spawn_fiber(hub, 1.0, rng.range(0.7, 1.2));
+                }
+            }
+        }
+        self.rng = rng;
+        for hub in hit {
+            let idx = self.graph.hubs[hub];
+            self.graph.nodes[idx].flash = self.graph.nodes[idx].flash.max(1.6);
+            self.burst(hub, false, 3);
         }
     }
 
@@ -487,11 +608,49 @@ impl Scene {
             .resize(area.width as usize, area.height as usize);
         self.canvas.clear();
         self.draw_network();
+        if !self.lite {
+            let assemble = self.assemble();
+            let input = self.head_input();
+            let color = state_color(self.director.state);
+            let focus = self.director.focus();
+            let mut rng = self.rng.clone();
+            self.head.draw(
+                &mut self.canvas,
+                &input,
+                color,
+                self.quality,
+                self.t,
+                &mut rng,
+                focus,
+                assemble,
+            );
+            self.rng = rng;
+        }
         self.draw_effects();
         self.draw_hud();
         let canvas = std::mem::replace(&mut self.canvas, Canvas::new(1, 1));
         canvas.render(buf, area, self.color_mode, self.scanlines);
         self.canvas = canvas;
+    }
+
+    /// Fraction of the network lit so far during boot (1.0 normally).
+    fn reveal(&self) -> f32 {
+        match self.boot {
+            Some(t) => ((t - 0.9) / 2.3).clamp(0.0, 1.0),
+            None => 1.0,
+        }
+    }
+
+    /// 0..1 progress of the head assembling out of noise (1.0 normally).
+    fn assemble(&self) -> f32 {
+        match self.boot {
+            Some(t) => ((t - 2.6) / 1.6).clamp(0.0, 1.0),
+            None => 1.0,
+        }
+    }
+
+    fn node_visible(&self, idx: usize, reveal: f32) -> bool {
+        idx <= COUNT || crate::rng::hash_f32(idx as u64, 77) < reveal
     }
 
     fn net_alpha(&self) -> f32 {
@@ -567,9 +726,18 @@ impl Scene {
             })
             .collect();
 
+        for c in 0..COUNT {
+            let p = proj[self.graph.hubs[c]];
+            self.hub_screen[c] = (p.0, p.1);
+        }
+
         // Edges.
         let edges = std::mem::take(&mut self.graph.edges);
+        let reveal = self.reveal();
         for e in &edges {
+            if !self.node_visible(e.a, reveal) || !self.node_visible(e.b, reveal) {
+                continue;
+            }
             let (a, b) = (&self.graph.nodes[e.a], &self.graph.nodes[e.b]);
             let (pa, pb) = (proj[e.a], proj[e.b]);
             let on = focus.is_some_and(|c| a.cat == c || b.cat == c) || lit_all;
@@ -631,7 +799,7 @@ impl Scene {
 
         // Nodes.
         for (i, n) in self.graph.nodes.iter().enumerate() {
-            if i == 0 {
+            if i == 0 || !self.node_visible(i, reveal) {
                 continue;
             }
             let (sx, sy, _, p, d) = proj[i];

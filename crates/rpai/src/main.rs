@@ -37,6 +37,9 @@ enum Command {
         /// Force the 256-colour palette.
         #[arg(long = "256")]
         ansi256: bool,
+        /// Skip the boot sequence.
+        #[arg(long)]
+        no_intro: bool,
     },
     /// Check Ollama, models, Docker, ports and configuration.
     Doctor {
@@ -67,6 +70,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         lite: false,
         reduced_motion: false,
         ansi256: false,
+        no_intro: false,
     }) {
         Command::Serve => serve().await,
         Command::Tui {
@@ -74,7 +78,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             lite,
             reduced_motion,
             ansi256,
-        } => tui(url, lite, reduced_motion, ansi256).await,
+            no_intro,
+        } => tui(url, lite, reduced_motion, ansi256, no_intro).await,
         Command::Doctor { bench } => doctor_command(bench).await,
         Command::Init => init::run().await,
         Command::Import { path } => init::import(path),
@@ -86,6 +91,7 @@ async fn tui(
     lite: bool,
     reduced_motion: bool,
     ansi256: bool,
+    no_intro: bool,
 ) -> Result<(), Box<dyn Error>> {
     let config = Config::load()?;
     let url = url
@@ -110,6 +116,7 @@ async fn tui(
         lite,
         reduced_motion,
         ansi256,
+        no_intro,
         ..Default::default()
     })
     .await?;

@@ -67,6 +67,10 @@ impl Scene {
         let state = self.state();
         let sc = state_color(state);
 
+        if let Some(t) = self.boot_time() {
+            self.draw_post(t);
+        }
+
         // Chat panel first, so HUD text can sit on top of it.
         self.draw_chat_panel(cols, rows);
 
@@ -108,7 +112,7 @@ impl Scene {
         let rows_c = [
             (self.lang.neurons(), self.graph.entity_count()),
             (self.lang.synapses(), self.graph.edges.len()),
-            (self.lang.fibers(), 0),
+            (self.lang.fibers(), self.head.fibers.len()),
         ];
         for (i, (name, n)) in rows_c.iter().enumerate() {
             let line = format!("{name:<9}{n:>5}");
@@ -232,5 +236,41 @@ impl Scene {
         if self.chat.scroll > 0 {
             self.canvas.text(x + w - 8, y + h, "▼ more", DIM, 0.8);
         }
+    }
+}
+
+impl Scene {
+    pub(crate) fn boot_time(&self) -> Option<f32> {
+        self.boot
+    }
+
+    /// Fake POST listing with real figures from the loaded graph.
+    fn draw_post(&mut self, t: f32) {
+        let lines = [
+            format!("{} BIOS v2  lattice/01", self.bot_name),
+            format!("host     {}  [ok]", self.host),
+            format!("model    {}  [ok]", self.model),
+            format!("lattice  {} neurons", self.graph.entity_count()),
+            format!("synapses {} linked", self.graph.edges.len()),
+            "nerve ports 6/6  [ok]".to_string(),
+            "head     assembling...".to_string(),
+        ];
+        for (i, line) in lines.iter().enumerate() {
+            if t > i as f32 * 0.35 {
+                self.canvas
+                    .text_solid(4, 2 + i as i32, line, [130.0, 200.0, 190.0], 0.9);
+            }
+        }
+        if t > 4.0 {
+            self.canvas
+                .text_solid(4, 10, "ready.", [110.0, 235.0, 175.0], 1.0);
+        }
+        self.canvas.text(
+            4,
+            (self.canvas.rows as i32 - 4).max(11),
+            "press any key to skip",
+            DIM,
+            0.5,
+        );
     }
 }

@@ -80,6 +80,11 @@ impl App {
 
     pub fn handle_key(&mut self, key: Key) -> Vec<Action> {
         let mut actions = Vec::new();
+        if self.scene.booting() {
+            // Any key skips the intro.
+            self.scene.skip_boot();
+            return actions;
+        }
         match key {
             Key::Char(c) => {
                 self.input.insert(self.cursor, c);

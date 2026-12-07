@@ -37,6 +37,7 @@ pub struct Options {
     pub lite: bool,
     pub reduced_motion: bool,
     pub ansi256: bool,
+    pub no_intro: bool,
 }
 
 impl Default for Options {
@@ -48,6 +49,7 @@ impl Default for Options {
             lite: false,
             reduced_motion: false,
             ansi256: false,
+            no_intro: false,
         }
     }
 }
@@ -201,6 +203,7 @@ pub async fn run(options: Options) -> io::Result<()> {
     let mut app = App::new(seed, size.width as usize, size.height as usize);
     app.scene.lite = options.lite;
     app.scene.reduced_motion = options.reduced_motion;
+    app.scene.intro = !options.no_intro;
     if options.ansi256 || !truecolor_supported() {
         app.scene.color_mode = ColorMode::Ansi256;
     }

@@ -12,6 +12,7 @@ pub mod color;
 pub mod director;
 pub mod fixture;
 pub mod graph;
+pub mod head;
 pub mod hud;
 pub mod i18n;
 pub mod rng;
