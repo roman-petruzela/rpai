@@ -34,6 +34,8 @@ enum Command {
     },
     /// First-run wizard that writes the config file.
     Init,
+    /// Import a pre-v2 database (default `./rpai.db`) into the data directory.
+    Import { path: Option<PathBuf> },
 }
 
 fn init_logging() {
@@ -53,6 +55,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Command::Tui => tui(),
         Command::Doctor { bench } => doctor_command(bench).await,
         Command::Init => init::run().await,
+        Command::Import { path } => init::import(path),
     }
 }
 

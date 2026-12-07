@@ -393,6 +393,19 @@ mod tests {
     }
 }
 
+/// `(legacy memories, graph entities)` in a database file; missing tables count as 0.
+pub fn row_counts(path: &Path) -> Result<(i64, i64), DbError> {
+    let connection = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let count = |table: &str| -> i64 {
+        connection
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap_or(0)
+    };
+    Ok((count("sector_memory"), count("entities")))
+}
+
 /// Copies a pre-v2 database (`./rpai.db`) into `target` on first run. The
 /// original is never modified or removed. Returns whether a copy was made.
 pub fn import_legacy(legacy: &Path, target: &Path) -> Result<bool, DbError> {
@@ -406,6 +419,24 @@ pub fn import_legacy(legacy: &Path, target: &Path) -> Result<bool, DbError> {
     let source = Connection::open_with_flags(legacy, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     source.execute("VACUUM INTO ?1", [target.to_string_lossy().as_ref()])?;
     Ok(true)
+}
+
+/// Explicit import for `rpai import`: an existing target is first set aside as
+/// `<target>.pre-import` (never deleted), then replaced by a copy of `legacy`.
+pub fn import_replace(legacy: &Path, target: &Path) -> Result<(), DbError> {
+    if target.exists() {
+        let mut aside = target.as_os_str().to_owned();
+        aside.push(".pre-import");
+        std::fs::rename(target, &aside)
+            .map_err(|e| DbError(format!("cannot move {}: {e}", target.display())))?;
+        for suffix in ["-wal", "-shm"] {
+            let mut sidecar = target.as_os_str().to_owned();
+            sidecar.push(suffix);
+            let _ = std::fs::remove_file(sidecar);
+        }
+    }
+    import_legacy(legacy, target)?;
+    Ok(())
 }
 
 #[cfg(test)]

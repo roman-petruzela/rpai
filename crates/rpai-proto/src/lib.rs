@@ -69,6 +69,9 @@ pub struct Snapshot {
     pub tasks: Vec<TaskInfo>,
     pub metrics: Metrics,
     pub bot_name: String,
+    pub user_name: String,
+    /// UI language, `en` or `cs`.
+    pub language: String,
     pub host: String,
     pub model: String,
 }

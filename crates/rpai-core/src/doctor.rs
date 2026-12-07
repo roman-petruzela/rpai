@@ -142,6 +142,8 @@ pub async fn run(config: &Config, bench: bool) -> Vec<Check> {
         ));
     }
 
+    checks.extend(legacy_check(config));
+
     let host = &config.ollama.base_url;
     match installed_models(&http, host).await {
         Err(error) => checks.push(Check::fail(
@@ -228,4 +230,33 @@ pub async fn run(config: &Config, bench: bool) -> Vec<Check> {
         ));
     }
     checks
+}
+
+/// Warns when a pre-v2 `./rpai.db` holds data that the v2 database lacks.
+fn legacy_check(config: &Config) -> Option<Check> {
+    let legacy = Path::new("rpai.db");
+    if !legacy.exists() {
+        return None;
+    }
+    let target = Path::new(&config.database_path);
+    let (old_memories, _) = crate::db::row_counts(legacy).ok()?;
+    if old_memories == 0 {
+        return None;
+    }
+    let (new_memories, new_entities) = if target.exists() {
+        crate::db::row_counts(target).unwrap_or((0, 0))
+    } else {
+        (0, 0)
+    };
+    if i64::max(new_memories, new_entities) >= old_memories {
+        return None;
+    }
+    Some(Check::warn(
+        "legacy data",
+        format!(
+            "./rpai.db has {old_memories} memories, {} has fewer",
+            target.display()
+        ),
+        "Run `rpai init` and accept the import, or `rpai import <path>`.",
+    ))
 }

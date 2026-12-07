@@ -65,6 +65,8 @@ pub async fn snapshot(state: &AppState) -> Snapshot {
         tasks: Vec::new(),
         metrics: live.metrics,
         bot_name: state.config.bot_name.clone(),
+        user_name: state.config.user_name.clone(),
+        language: state.config.language.clone(),
         host: state.config.host_name.clone(),
         model: state.config.ollama.chat_model.clone(),
     }

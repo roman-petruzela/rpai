@@ -210,6 +210,17 @@ fn xdg(variable: &str, fallback: &str) -> PathBuf {
     base.join("rpai")
 }
 
+/// Pre-v2 setups kept `modules/` and `module-data/` in the working directory.
+/// Keep using them when they exist and the new location does not.
+fn default_dir(local: &str, standard: PathBuf) -> PathBuf {
+    let local = PathBuf::from(local);
+    if !standard.exists() && local.is_dir() {
+        local
+    } else {
+        standard
+    }
+}
+
 pub fn config_file_path() -> PathBuf {
     env::var_os("RPAI_CONFIG")
         .map(PathBuf::from)
@@ -324,8 +335,14 @@ impl Config {
             memory,
             tts,
             modules: ModulesConfig {
-                dir: path_or("paths.modules", config_dir().join("modules")),
-                data_dir: path_or("paths.module_data", data.join("module-data")),
+                dir: path_or(
+                    "paths.modules",
+                    default_dir("modules", config_dir().join("modules")),
+                ),
+                data_dir: path_or(
+                    "paths.module_data",
+                    default_dir("module-data", data.join("module-data")),
+                ),
                 allow_unsandboxed: source.parse_bool("modules.allow_unsandboxed", false)?,
                 governor_interval: source
                     .seconds("modules.governor_interval_secs", 5)?

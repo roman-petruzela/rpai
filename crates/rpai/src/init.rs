@@ -4,10 +4,10 @@ use std::{
     error::Error,
     fs,
     io::{self, BufRead, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
-use rpai_core::{config, doctor};
+use rpai_core::{config, db, doctor};
 
 fn ask(prompt: &str, default: &str) -> io::Result<String> {
     print!("{prompt} [{default}]: ");
@@ -41,6 +41,32 @@ fn random_token() -> io::Result<String> {
 /// Escapes a value for a TOML basic string.
 fn quote(value: &str) -> String {
     format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// Imports an old database into the configured location, asking first.
+pub fn import(path: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
+    let config = config::Config::load()?;
+    let legacy = path.unwrap_or_else(|| PathBuf::from("rpai.db"));
+    if !legacy.exists() {
+        return Err(format!("{} does not exist", legacy.display()).into());
+    }
+    let target = PathBuf::from(&config.database_path);
+    let (memories, _) = db::row_counts(&legacy)?;
+    println!(
+        "{} holds {memories} memories. Target: {}",
+        legacy.display(),
+        target.display()
+    );
+    if target.exists() {
+        println!("The existing target is kept as <target>.pre-import.");
+    }
+    if !yes("Import now?", true)? {
+        println!("Nothing changed.");
+        return Ok(());
+    }
+    db::import_replace(&legacy, &target)?;
+    println!("Imported. The original {} is untouched.", legacy.display());
+    Ok(())
 }
 
 pub async fn run() -> Result<(), Box<dyn Error>> {
@@ -110,6 +136,7 @@ pub async fn run() -> Result<(), Box<dyn Error>> {
     if let Some(token) = token {
         println!("Access token: {token}");
     }
+    offer_import()?;
     println!("Next: `rpai doctor`, then `rpai serve` and `rpai tui`.");
     Ok(())
 }
@@ -123,4 +150,19 @@ fn write_private(path: &Path, text: &str) -> io::Result<()> {
         .mode(0o600)
         .open(path)?;
     file.write_all(text.as_bytes())
+}
+
+/// Offers to import `./rpai.db` (or another path) when it holds data.
+fn offer_import() -> Result<(), Box<dyn Error>> {
+    let default = Path::new("rpai.db");
+    if !default.exists() {
+        return Ok(());
+    }
+    let (memories, _) = db::row_counts(default).unwrap_or((0, 0));
+    println!("\nFound a previous database: ./rpai.db ({memories} memories).");
+    let answer = ask("Import it? Enter a path, or 'n' to skip", "./rpai.db")?;
+    if answer.eq_ignore_ascii_case("n") {
+        return Ok(());
+    }
+    import(Some(PathBuf::from(answer)))
 }

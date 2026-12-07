@@ -1,11 +1,15 @@
 use futures_util::StreamExt;
-use rpai_core::{config::Config, db::Db, state::AppState};
+use rpai_core::{
+    config::{Config, Source},
+    db::Db,
+    state::AppState,
+};
 use rpai_proto::{AssistantState, Event, ServerMsg};
 use tokio_tungstenite::tungstenite::Message;
 
 #[tokio::test]
 async fn websocket_sends_snapshot_then_events() {
-    let mut config = Config::load().expect("config");
+    let mut config = Config::from_source(&Source::default()).expect("config");
     config.database_path = ":memory:".into();
     config.api_token = None;
     let db = Db::open(":memory:").expect("db");
