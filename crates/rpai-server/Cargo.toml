@@ -7,10 +7,13 @@ description = "HTTP/WebSocket server for rpai"
 [dependencies]
 rpai-core = { path = "../rpai-core" }
 rpai-proto = { path = "../rpai-proto" }
-axum.workspace = true
+axum = { workspace = true, features = ["ws"] }
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 futures-util.workspace = true
 async-stream.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+tokio-tungstenite = "0.30.0"

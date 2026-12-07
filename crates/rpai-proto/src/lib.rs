@@ -207,8 +207,8 @@ mod tests {
             state: AssistantState::Thinking,
             ..Snapshot::default()
         };
-        let json = serde_json::to_string(&ServerMsg::Snapshot(Box::new(snap.clone())))
-            .expect("serialize");
+        let json =
+            serde_json::to_string(&ServerMsg::Snapshot(Box::new(snap.clone()))).expect("serialize");
         let ServerMsg::Snapshot(back) = serde_json::from_str(&json).expect("parse") else {
             panic!("wrong variant");
         };

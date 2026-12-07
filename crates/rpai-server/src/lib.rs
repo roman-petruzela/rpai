@@ -3,6 +3,7 @@
 mod api;
 mod chat;
 mod tts;
+mod ws;
 
 use axum::{
     extract::DefaultBodyLimit,
@@ -41,6 +42,7 @@ fn router(state: AppState) -> Router {
         .route("/modules/{name}/enable", post(api::enable_module))
         .route("/modules/{name}/disable", post(api::disable_module))
         .route("/governor", get(api::governor))
+        .route("/ws", get(ws::handler))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             api::require_token,

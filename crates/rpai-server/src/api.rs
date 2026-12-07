@@ -69,6 +69,16 @@ pub async fn require_token(
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
+        .or_else(|| {
+            // Browsers cannot set headers on WebSocket upgrades.
+            if !request.uri().path().ends_with("/ws") {
+                return None;
+            }
+            request
+                .uri()
+                .query()
+                .and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("token=")))
+        })
         .unwrap_or("");
     if constant_time_eq(provided.as_bytes(), expected.as_bytes()) {
         next.run(request).await

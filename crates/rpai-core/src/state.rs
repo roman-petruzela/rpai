@@ -4,6 +4,7 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 
 use crate::{
+    bus::EventBus,
     config::Config,
     db::Db,
     llm::{LlmScheduler, OllamaClient},
@@ -15,6 +16,7 @@ use crate::{
 pub struct AppState {
     pub config: Arc<Config>,
     pub db: Db,
+    pub bus: EventBus,
     pub llm: OllamaClient,
     pub scheduler: Arc<LlmScheduler>,
     pub memory: MemoryQueue,
@@ -72,6 +74,7 @@ impl AppState {
         Ok(Self {
             config: Arc::new(config),
             db,
+            bus: EventBus::new(),
             llm,
             scheduler,
             memory,

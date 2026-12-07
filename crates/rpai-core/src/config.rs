@@ -4,6 +4,8 @@ use std::{env, net::SocketAddr, path::PathBuf, str::FromStr, time::Duration};
 
 #[derive(Clone, Debug)]
 pub struct Config {
+    pub bot_name: String,
+    pub host_name: String,
     pub address: SocketAddr,
     pub api_token: Option<String>,
     pub database_path: String,
@@ -170,6 +172,15 @@ impl Config {
             .transpose()?;
 
         Ok(Self {
+            bot_name: var("RPAI_BOT_NAME").unwrap_or_else(|| "RPAI".to_string()),
+            host_name: var("RPAI_HOST_NAME")
+                .or_else(|| var("HOSTNAME"))
+                .or_else(|| {
+                    std::fs::read_to_string("/etc/hostname")
+                        .ok()
+                        .map(|h| h.trim().to_string())
+                })
+                .unwrap_or_else(|| "localhost".to_string()),
             address: parse("JARVIS_ADDR", SocketAddr::from(([0, 0, 0, 0], 3000)))?,
             api_token: var("JARVIS_API_TOKEN"),
             database_path: var("JARVIS_DB_PATH").unwrap_or_else(|| "rpai.db".to_string()),

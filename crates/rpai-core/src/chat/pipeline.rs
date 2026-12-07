@@ -5,9 +5,10 @@
 //! (which also stops Ollama from spending CPU on an answer nobody reads), and
 //! any partial answer is stored and marked as interrupted.
 
+use rpai_proto::{AssistantState as ProtoState, Event as ProtoEvent, Metrics};
 use std::{
     collections::BTreeMap,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
     time::Instant,
 };
 use tokio::sync::mpsc;
@@ -18,6 +19,7 @@ use super::{
     prompt::{self, TurnContext},
 };
 use crate::{
+    bus::EventBus,
     db::MessageStatus,
     llm::{ChatParams, LlmError, Message, StreamEvent},
     memory,
@@ -34,12 +36,84 @@ pub struct ChatInput {
     pub speak: bool,
 }
 
-/// Wraps the event channel. Sending fails only when the client is gone.
-struct Sink(mpsc::Sender<ChatEvent>);
+/// Wraps the event channel and mirrors everything onto the event bus.
+/// Sending fails only when the client is gone.
+struct Sink {
+    sender: mpsc::Sender<ChatEvent>,
+    bus: EventBus,
+    tool_open: AtomicBool,
+}
 
 impl Sink {
+    fn new(sender: mpsc::Sender<ChatEvent>, bus: EventBus) -> Self {
+        Self {
+            sender,
+            bus,
+            tool_open: AtomicBool::new(false),
+        }
+    }
+
+    /// Translates a chat event into bus events for the visual clients.
+    fn mirror(&self, event: &ChatEvent) {
+        match event {
+            ChatEvent::Status(state) => {
+                let mapped = match state {
+                    AssistantState::Thinking => ProtoState::Thinking,
+                    AssistantState::Searching => ProtoState::Tool,
+                    AssistantState::Queued => ProtoState::Queued,
+                    AssistantState::Generating => ProtoState::Speaking,
+                    AssistantState::Paused => ProtoState::Paused,
+                    AssistantState::Done => ProtoState::Idle,
+                    AssistantState::Error => ProtoState::Error,
+                };
+                if *state == AssistantState::Searching {
+                    self.tool_open.store(true, Ordering::Relaxed);
+                    self.bus.emit(ProtoEvent::ToolCallStarted {
+                        tool: "web.search".into(),
+                        category: "web".into(),
+                        args_summary: String::new(),
+                    });
+                } else if self.tool_open.swap(false, Ordering::Relaxed) {
+                    self.bus.emit(ProtoEvent::ToolCallFinished {
+                        tool: "web.search".into(),
+                        category: "web".into(),
+                        ok: true,
+                    });
+                }
+                self.bus.emit(ProtoEvent::StateChanged { state: mapped });
+            }
+            ChatEvent::Token(text) => {
+                self.bus.emit(ProtoEvent::Token { text: text.clone() });
+            }
+            ChatEvent::Log(text) => self.bus.log("core", text.clone()),
+            ChatEvent::Sources(sources) => {
+                self.bus.log("web", format!("{} sources", sources.len()));
+            }
+            ChatEvent::Done(summary) => {
+                if let Some(tps) = summary.tokens_per_second {
+                    let previous = self.bus.live().metrics;
+                    self.bus.emit(ProtoEvent::Metrics(Metrics {
+                        tokens_per_sec: tps as f32,
+                        ..previous
+                    }));
+                }
+                self.bus.emit(ProtoEvent::Done {
+                    ok: summary.status == Completion::Complete,
+                });
+            }
+            ChatEvent::Error(message) => {
+                self.bus.emit(ProtoEvent::Error {
+                    kind: "chat".into(),
+                    message: message.clone(),
+                });
+            }
+            ChatEvent::Speech(_) => {}
+        }
+    }
+
     async fn send(&self, event: ChatEvent) -> bool {
-        self.0.send(event).await.is_ok()
+        self.mirror(&event);
+        self.sender.send(event).await.is_ok()
     }
 
     async fn status(&self, state: AssistantState) -> bool {
@@ -51,14 +125,15 @@ impl Sink {
     }
 
     async fn closed(&self) {
-        self.0.closed().await
+        self.sender.closed().await
     }
 }
 
 pub fn spawn(state: AppState, input: ChatInput, sender: mpsc::Sender<ChatEvent>) {
+    let bus = state.bus.clone();
     let request_id = REQUEST_COUNTER.fetch_add(1, Ordering::Relaxed);
     let span = tracing::info_span!("chat", req = request_id);
-    tokio::spawn(run(state, input, Sink(sender), request_id).instrument(span));
+    tokio::spawn(run(state, input, Sink::new(sender, bus), request_id).instrument(span));
 }
 
 async fn run(state: AppState, input: ChatInput, sink: Sink, request_id: u64) {
