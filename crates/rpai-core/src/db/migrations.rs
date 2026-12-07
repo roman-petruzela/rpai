@@ -130,8 +130,6 @@ fn baseline(tx: &Transaction<'_>) -> rusqlite::Result<()> {
         CREATE INDEX IF NOT EXISTS idx_memory_category ON sector_memory(category);
         CREATE INDEX IF NOT EXISTS idx_memory_model ON sector_memory(embedding_model);
 
-        INSERT OR IGNORE INTO sector_profile (key, value)
-        VALUES ('user_name', 'Admin'), ('preferred_os', 'Arch Linux');
         ",
     )
 }

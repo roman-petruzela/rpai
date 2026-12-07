@@ -19,3 +19,4 @@ Branch: `v2`. Read this at the start of every session.
 - Installed models: llama3.1:8b, llama3.2:3b, nomic-embed-text.
 - Running an old `target/debug/rpai` in the repo dir migrated `./rpai.db` to schema v4 in place (additive; `sector_*` tables intact, backup `rpai.db-backup-v2` created). No data lost. Never run stale binaries from the repo dir.
 - Dev tip: use `RPAI_PATHS_DATABASE=/tmp/x.db` when experimenting.
+- Review follow-ups (phase 5): `pipeline::spawn` needs a cancel handle so Cancel/new chat stops the run (not just the forwarder); snapshot should include `TaskProgress` state; Db poisoned-mutex recovery; doctor `docker info` should be async with timeout; two production `expect`s (scheduler, process).

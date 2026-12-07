@@ -1,0 +1,9 @@
+[package]
+name = "rpai-render"
+version.workspace = true
+edition.workspace = true
+description = "Shared scene renderer (neural network, head, HUD) over ratatui buffers; native and wasm32"
+
+[dependencies]
+rpai-proto = { path = "../rpai-proto" }
+ratatui-core = "0.1.2"

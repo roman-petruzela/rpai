@@ -109,10 +109,13 @@ fn docker_available() -> bool {
 }
 
 fn writable_dir(path: &Path) -> bool {
-    std::fs::create_dir_all(path).is_ok()
-        && std::fs::metadata(path)
-            .map(|m| !m.permissions().readonly())
-            .unwrap_or(false)
+    if std::fs::create_dir_all(path).is_err() {
+        return false;
+    }
+    let probe = path.join(".rpai-write-test");
+    let ok = std::fs::write(&probe, b"x").is_ok();
+    let _ = std::fs::remove_file(probe);
+    ok
 }
 
 /// Runs every check. `bench` also measures model speed (slow on CPU-only hosts).

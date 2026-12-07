@@ -61,7 +61,8 @@ pub struct TaskInfo {
 /// Everything a client needs to draw the scene after (re)connecting.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
-    /// Sequence number of the last event reflected in this snapshot.
+    /// Sequence number of the last event reflected in this snapshot. Events
+    /// may arrive again after it; clients must drop envelopes with `seq <= seq`.
     pub seq: u64,
     pub state: AssistantState,
     pub nodes: Vec<NodeInfo>,

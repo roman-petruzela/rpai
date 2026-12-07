@@ -27,9 +27,15 @@ pub async fn visible(db: &Db, limit: usize) -> Result<(Vec<NodeInfo>, Vec<EdgeIn
                 })
             })?
             .collect::<Result<_, _>>()?;
-        let ids: std::collections::HashSet<i64> = nodes.iter().map(|n| n.id).collect();
-
-        let mut statement = connection.prepare("SELECT from_id, to_id, kind FROM relations")?;
+        let ids = nodes
+            .iter()
+            .map(|n| n.id.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut statement = connection.prepare(&format!(
+            "SELECT from_id, to_id, kind FROM relations
+             WHERE from_id IN ({ids}) AND to_id IN ({ids})"
+        ))?;
         let edges: Vec<EdgeInfo> = statement
             .query_map([], |row| {
                 Ok(EdgeInfo {
@@ -38,10 +44,7 @@ pub async fn visible(db: &Db, limit: usize) -> Result<(Vec<NodeInfo>, Vec<EdgeIn
                     kind: row.get(2)?,
                 })
             })?
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .filter(|e| ids.contains(&e.from) && ids.contains(&e.to))
-            .collect();
+            .collect::<Result<_, _>>()?;
         Ok((nodes, edges))
     })
     .await

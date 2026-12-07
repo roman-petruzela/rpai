@@ -417,7 +417,14 @@ pub fn import_legacy(legacy: &Path, target: &Path) -> Result<bool, DbError> {
             .map_err(|e| DbError(format!("cannot create {}: {e}", parent.display())))?;
     }
     let source = Connection::open_with_flags(legacy, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    source.execute("VACUUM INTO ?1", [target.to_string_lossy().as_ref()])?;
+    // Write to a temporary file first so a failure never leaves a truncated target.
+    let mut tmp = target.as_os_str().to_owned();
+    tmp.push(".importing");
+    let tmp = std::path::PathBuf::from(tmp);
+    let _ = std::fs::remove_file(&tmp);
+    source.execute("VACUUM INTO ?1", [tmp.to_string_lossy().as_ref()])?;
+    std::fs::rename(&tmp, target)
+        .map_err(|e| DbError(format!("cannot place {}: {e}", target.display())))?;
     Ok(true)
 }
 

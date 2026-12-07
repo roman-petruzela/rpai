@@ -16,6 +16,7 @@ use rpai_core::{
     state::AppState,
 };
 use rpai_proto::{ClientMsg, ServerMsg};
+use std::time::Duration;
 use tokio::{sync::mpsc, task::JoinHandle};
 
 const MAX_MESSAGE_CHARS: usize = 12_000;
@@ -26,7 +27,11 @@ pub async fn handler(State(state): State<AppState>, upgrade: WebSocketUpgrade) -
 
 async fn send(socket: &mut WebSocket, message: &ServerMsg) -> bool {
     match serde_json::to_string(message) {
-        Ok(text) => socket.send(Message::text(text)).await.is_ok(),
+        // A client that stops reading must not wedge the loop.
+        Ok(text) => matches!(
+            tokio::time::timeout(Duration::from_secs(10), socket.send(Message::text(text))).await,
+            Ok(Ok(()))
+        ),
         Err(error) => {
             tracing::error!(%error, "failed to encode websocket message");
             true

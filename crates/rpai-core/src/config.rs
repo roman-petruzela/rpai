@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Config {
     pub bot_name: String,
     pub host_name: String,
@@ -75,6 +75,16 @@ pub struct TtsConfig {
     pub path: String,
     pub voice: Option<String>,
     pub timeout: Duration,
+}
+
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config")
+            .field("bot_name", &self.bot_name)
+            .field("address", &self.address)
+            .field("api_token", &self.api_token.as_ref().map(|_| "<redacted>"))
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug)]

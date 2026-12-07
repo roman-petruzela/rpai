@@ -2358,6 +2358,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rpai-render"
+version = "0.3.0"
+dependencies = [
+ "ratatui-core",
+ "rpai-proto",
+]
+
+[[package]]
 name = "rpai-server"
 version = "0.3.0"
 dependencies = [
