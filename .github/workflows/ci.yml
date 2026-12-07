@@ -21,4 +21,4 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - name: wasm check (renderer and proto must stay wasm-safe)
-        run: cargo check --target wasm32-unknown-unknown -p rpai-proto -p rpai-render
+        run: cargo check --target wasm32-unknown-unknown -p rpai-proto -p rpai-render -p rpai-web
