@@ -1,0 +1,51 @@
+# rpai configuration: ~/.config/rpai/config.toml (or $RPAI_CONFIG).
+# Every key can be overridden by an environment variable: models.chat -> RPAI_MODELS_CHAT.
+# All values are optional; defaults are shown. `rpai init` writes this file for you.
+
+[general]
+bot_name = "RPAI"
+user_name = "user"
+language = "en"          # en | cs
+
+[server]
+addr = "127.0.0.1:3000"  # keep loopback unless you set a token
+# token = ""             # /api/* requires "Authorization: Bearer <token>"
+
+[ollama]
+host = "http://127.0.0.1:11434"
+keep_alive = "30m"       # keep the model loaded between requests
+# num_ctx = 4096
+# num_thread = 4
+concurrency = 1          # simultaneous generation requests
+connect_timeout_secs = 10
+idle_timeout_secs = 600  # max silence while waiting for tokens
+
+[models]
+chat = "llama3.1:8b"
+# curator = ""           # memory analysis; defaults to chat
+# agent = ""             # tool-using agent; defaults to chat
+embeddings = "nomic-embed-text"  # changing it hides memories embedded with the old model
+
+# web_search = true
+
+[memory]
+auto = true
+idle_delay_secs = 20
+queue = 16
+recall_limit = 5
+
+# [tts]                  # Piper HTTP server; unset = voice disabled
+# url = "http://127.0.0.1:5000"
+# path = "/synthesize"
+# voice = "cs_CZ-jirka-medium"
+
+[modules]
+allow_unsandboxed = false
+governor_interval_secs = 5
+governor_max_wait_secs = 180
+reduced_max_tokens = 300
+
+# [paths]
+# database = "~/.local/share/rpai/rpai.db"
+# modules = "~/.config/rpai/modules"
+# module_data = "~/.local/share/rpai/module-data"

@@ -241,7 +241,7 @@ mod tests {
             Ok("forget_request")
         );
         assert_eq!(
-            analysis_reason("Pracuji na projektu JARVIS v Rustu."),
+            analysis_reason("Pracuji na projektu RPAI v Rustu."),
             Ok("personal_statement")
         );
         assert_eq!(

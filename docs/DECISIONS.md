@@ -9,3 +9,5 @@
 - **D7 Data safety.** Original `rpai.db` is never moved or deleted. First run copies it with `VACUUM INTO` into `~/.local/share/rpai/`. Graph tables are new migrations; `sector_*` tables stay.
 - **D8 Default bind** changes from `0.0.0.0` to `127.0.0.1`.
 - **D9 wasm build only in CI.** The dev machine has no rustup/wasm32 target and no passwordless sudo. The wasm client is built by GitHub Actions; native code is checked locally.
+- **D10 Config.** One flat key space (`models.chat`, `server.addr`, ...) read from `~/.config/rpai/config.toml` and overridden by `RPAI_<KEY>` env vars (dots become underscores). Legacy `JARVIS_*` variables are gone; `rpai init` writes the new file.
+- **D11 Provider trait deferred** to phase 5, where tool calling needs it; the pipeline still uses `OllamaClient` directly until then.

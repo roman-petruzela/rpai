@@ -4,7 +4,8 @@ Branch: `v2`. Read this at the start of every session.
 
 ## Phases
 - [x] 0 Setup (branch, agents, docs)
-- [ ] 1 Foundation (workspace, proto, bus, config, async DB, provider trait, WS, CLI, auth, graph schema + migration)
+- [x] 1 Foundation: workspace split, proto, event bus + Snapshot/seq/lag recovery, TOML config + RPAI_* env, graph schema + migration (v4), WS endpoint, clap CLI (`serve`, `doctor`, `init`), JARVIS removed, legacy DB import
+  - Deferred: `LlmProvider` trait + OpenAI-compat + mock (start of phase 5, needs tool calling), argon2 password login + session tokens (phase 6; bearer token auth works now), `rpai tui` subcommand (phase 2)
 - [ ] 2 Renderer MVP + TUI + Ratzilla shell
 - [ ] 3 Head, fibers, director, glitch, boot
 - [ ] 4 Memory graph, curator, recall, consolidation, UI
@@ -16,3 +17,5 @@ Branch: `v2`. Read this at the start of every session.
 - No wasm32 target locally; wasm client verified only in CI.
 - Docker daemon is not running on dev machine.
 - Installed models: llama3.1:8b, llama3.2:3b, nomic-embed-text.
+- Running an old `target/debug/rpai` in the repo dir migrated `./rpai.db` to schema v4 in place (additive; `sector_*` tables intact, backup `rpai.db-backup-v2` created). No data lost. Never run stale binaries from the repo dir.
+- Dev tip: use `RPAI_PATHS_DATABASE=/tmp/x.db` when experimenting.

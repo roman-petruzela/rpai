@@ -3,7 +3,7 @@
 //! Two tasks form a pipeline: one synthesizes sentences through the backend
 //! (`/api/tts`) while the other plays finished clips in order, so the next
 //! sentence is usually ready when the current one ends. Playback uses a
-//! system audio player chosen from a fixed list or `JARVIS_AUDIO_PLAYER`;
+//! system audio player chosen from a fixed list or `RPAI_AUDIO_PLAYER`;
 //! no command is ever derived from model output.
 
 use std::{
@@ -44,10 +44,10 @@ pub struct Player {
 }
 
 impl Player {
-    /// `JARVIS_AUDIO_PLAYER` (program plus optional arguments, the file path
+    /// `RPAI_AUDIO_PLAYER` (program plus optional arguments, the file path
     /// is appended) or the first available known player.
     pub fn detect() -> Option<Self> {
-        if let Ok(custom) = std::env::var("JARVIS_AUDIO_PLAYER") {
+        if let Ok(custom) = std::env::var("RPAI_AUDIO_PLAYER") {
             let mut parts = custom.split_whitespace().map(str::to_string);
             let program = parts.next()?;
             return Some(Self {
@@ -129,8 +129,8 @@ impl Speaker {
         let playback = tokio::spawn(async move {
             while let Some(audio) = clip_rx.recv().await {
                 let id = CLIP_COUNTER.fetch_add(1, Ordering::Relaxed);
-                let path = std::env::temp_dir()
-                    .join(format!("jarvis-tts-{}-{id}.wav", std::process::id()));
+                let path =
+                    std::env::temp_dir().join(format!("rpai-tts-{}-{id}.wav", std::process::id()));
                 if let Err(error) = tokio::fs::write(&path, &audio).await {
                     let _ = events.send(AppEvent::Audio(AudioEvent::Error(error.to_string())));
                     continue;

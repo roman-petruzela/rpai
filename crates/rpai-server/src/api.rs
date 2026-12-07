@@ -55,7 +55,7 @@ impl IntoResponse for ApiError {
     }
 }
 
-/// Requires `Authorization: Bearer <JARVIS_API_TOKEN>` when a token is set.
+/// Requires `Authorization: Bearer <RPAI_SERVER_TOKEN>` when a token is set.
 pub async fn require_token(
     State(state): State<AppState>,
     request: Request,

@@ -32,7 +32,7 @@ pub async fn synthesize(
     let Some(module) = state.modules.speech() else {
         return Err(ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
-            "No speech module is enabled (set JARVIS_TTS_URL or enable a speech module).",
+            "No speech module is enabled (set RPAI_TTS_URL or enable a speech module).",
         ));
     };
 

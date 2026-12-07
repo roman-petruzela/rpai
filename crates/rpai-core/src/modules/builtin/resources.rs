@@ -117,7 +117,7 @@ mod tests {
 
     async fn level_for(available_kib: u64, previous: PowerLevel) -> PowerLevel {
         let root =
-            std::env::temp_dir().join(format!("jarvis-mem-{}-{available_kib}", std::process::id()));
+            std::env::temp_dir().join(format!("rpai-mem-{}-{available_kib}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(
             root.join("meminfo"),

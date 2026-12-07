@@ -80,7 +80,7 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
         (None, None) => (WARN, "CONNECTING"),
     };
     let mut spans = vec![
-        Span::styled(" J.A.R.V.I.S. ", Style::default().fg(ACCENT).bold()),
+        Span::styled(" RPAI ", Style::default().fg(ACCENT).bold()),
         Span::styled("● ", Style::default().fg(dot)),
         Span::styled(label, Style::default().fg(dot).bold()),
     ];
@@ -188,7 +188,7 @@ fn face_lines(app: &App, rows: usize, cols: usize) -> Vec<Line<'static>> {
 
 /// Large presence view: the face fills the body, the current answer runs below.
 fn draw_focus(frame: &mut Frame, area: Rect, app: &App) {
-    let block = panel("J.A.R.V.I.S.");
+    let block = panel("RPAI");
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let [face_area, reply_area] =
@@ -380,13 +380,8 @@ fn draw_conversation(frame: &mut Frame, area: Rect, app: &App) {
     let mut text = Text::default();
     if app.entries.is_empty() {
         text.lines.push(Line::from(""));
-        text.lines.push(
-            Line::from(Span::styled(
-                "J.A.R.V.I.S.",
-                Style::default().fg(ACCENT).bold(),
-            ))
-            .centered(),
-        );
+        text.lines
+            .push(Line::from(Span::styled("RPAI", Style::default().fg(ACCENT).bold())).centered());
         text.lines.push(
             Line::from(Span::styled(
                 "Systems online. Awaiting your instructions.",
@@ -398,7 +393,7 @@ fn draw_conversation(frame: &mut Frame, area: Rect, app: &App) {
     for entry in &app.entries {
         let (label, color) = match entry.role {
             Role::User => ("YOU", USER),
-            Role::Assistant => ("JARVIS", ACCENT),
+            Role::Assistant => ("RPAI", ACCENT),
             Role::System => ("SYSTEM", ERROR),
         };
         text.lines.push(Line::from(Span::styled(

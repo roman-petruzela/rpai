@@ -26,7 +26,7 @@ pub const NAMES: &[&str] = &["search", "voice", "thermal", "power", "resources"]
 pub struct BuiltinEnv {
     pub http: reqwest::Client,
     pub web_search_enabled: bool,
-    /// Voice settings from environment variables (`JARVIS_TTS_*`).
+    /// Voice settings from environment variables (`RPAI_TTS_*`).
     pub tts: Option<TtsConfig>,
 }
 

@@ -5,6 +5,7 @@ pub mod chat;
 pub mod clock;
 pub mod config;
 pub mod db;
+pub mod doctor;
 pub mod graph;
 pub mod llm;
 pub mod memory;

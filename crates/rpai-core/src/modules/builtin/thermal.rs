@@ -153,7 +153,7 @@ mod tests {
 
     fn fake_sys(temp_c: u32) -> PathBuf {
         let root =
-            std::env::temp_dir().join(format!("jarvis-thermal-{}-{temp_c}", std::process::id()));
+            std::env::temp_dir().join(format!("rpai-thermal-{}-{temp_c}", std::process::id()));
         let hwmon = root.join("class/hwmon/hwmon2");
         std::fs::create_dir_all(&hwmon).unwrap();
         std::fs::write(hwmon.join("name"), "coretemp\n").unwrap();

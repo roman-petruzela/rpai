@@ -230,7 +230,8 @@ async fn prepare(state: &AppState, input: &ChatInput, sink: &Sink) -> Result<Pre
         projects,
         sections,
     };
-    let system = prompt::system_prompt(&profile, &crate::clock::today_iso());
+    let system =
+        prompt::system_prompt(&state.config.bot_name, &profile, &crate::clock::today_iso());
     let messages = prompt::build_messages(system, history, &context);
 
     let context_chars: usize = messages.iter().map(|m| m.content.chars().count()).sum();

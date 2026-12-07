@@ -5,7 +5,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 #[tokio::test]
 async fn websocket_sends_snapshot_then_events() {
-    let mut config = Config::from_env().expect("config");
+    let mut config = Config::load().expect("config");
     config.database_path = ":memory:".into();
     config.api_token = None;
     let db = Db::open(":memory:").expect("db");

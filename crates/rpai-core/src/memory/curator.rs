@@ -17,7 +17,7 @@ const CURATOR_PROMPT: &str = r#"You maintain the long-term memory of a personal 
 Read the user's message and decide what durable information about the user is worth remembering for future conversations.
 
 Return JSON only:
-{"memories": [{"key": "snake_case_key", "category": "profile|preferences|projects|goals|environment|workflow|general", "content": "Uživatel pracuje na projektu JARVIS v Rustu.", "confidence": 0.9}], "forget": ["existing_key"]}
+{"memories": [{"key": "snake_case_key", "category": "profile|preferences|projects|goals|environment|workflow|general", "content": "Uživatel pracuje na projektu RPAI v Rustu.", "confidence": 0.9}], "forget": ["existing_key"]}
 
 Remember (only when the user states it about themselves):
 - how they want to be addressed, preferences, tools and environment they use,

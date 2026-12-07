@@ -146,8 +146,7 @@ mod tests {
 
     #[test]
     fn scans_and_validates_manifests() {
-        let root =
-            std::env::temp_dir().join(format!("jarvis-manifest-test-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("rpai-manifest-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         write(
             &root,

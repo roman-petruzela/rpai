@@ -226,10 +226,10 @@ impl ProcessModule {
             "HOME",
             "/data",
             "--setenv",
-            "JARVIS_MODULE_DATA",
+            "RPAI_MODULE_DATA",
             "/data",
         ]);
-        push(&["--setenv", "JARVIS_MODULE_NAME", &self.manifest.name, "--"]);
+        push(&["--setenv", "RPAI_MODULE_NAME", &self.manifest.name, "--"]);
         args.extend(program.iter().cloned());
 
         let mut command = if in_path("prlimit") {
@@ -580,7 +580,7 @@ for line in sys.stdin:
 
     fn module(timeout_ms: u64) -> (ProcessModule, PathBuf) {
         let root = std::env::temp_dir().join(format!(
-            "jarvis-proc-test-{}-{timeout_ms}",
+            "rpai-proc-test-{}-{timeout_ms}",
             std::process::id()
         ));
         let dir = root.join("modules/probe");

@@ -16,6 +16,7 @@ use std::{
 };
 
 use crate::llm::Message;
+use std::path::Path;
 
 const MAX_PROJECT_TERMS: usize = 8;
 const MAX_PROJECT_RESULTS: usize = 5;
@@ -389,5 +390,49 @@ mod tests {
         let settings = db.load_module_settings().await.unwrap();
         assert_eq!(settings.get("search"), Some(&true));
         assert_eq!(settings.get("thermal"), Some(&false));
+    }
+}
+
+/// Copies a pre-v2 database (`./rpai.db`) into `target` on first run. The
+/// original is never modified or removed. Returns whether a copy was made.
+pub fn import_legacy(legacy: &Path, target: &Path) -> Result<bool, DbError> {
+    if target.exists() || !legacy.exists() {
+        return Ok(false);
+    }
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| DbError(format!("cannot create {}: {e}", parent.display())))?;
+    }
+    let source = Connection::open_with_flags(legacy, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    source.execute("VACUUM INTO ?1", [target.to_string_lossy().as_ref()])?;
+    Ok(true)
+}
+
+#[cfg(test)]
+mod import_tests {
+    use super::*;
+
+    #[test]
+    fn copies_once_and_keeps_original() {
+        let dir = std::env::temp_dir().join(format!("rpai-import-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let legacy = dir.join("old.db");
+        let target = dir.join("new/rpai.db");
+        let _ = std::fs::remove_file(&legacy);
+        let connection = Connection::open(&legacy).expect("open");
+        connection
+            .execute_batch("CREATE TABLE t (x); INSERT INTO t VALUES (1);")
+            .expect("seed");
+        drop(connection);
+
+        assert!(import_legacy(&legacy, &target).expect("import"));
+        assert!(!import_legacy(&legacy, &target).expect("second"));
+        assert!(legacy.exists());
+        let copy = Connection::open(&target).expect("open copy");
+        let n: i64 = copy
+            .query_row("SELECT COUNT(*) FROM t", [], |r| r.get(0))
+            .expect("count");
+        assert_eq!(n, 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -5,8 +5,10 @@ edition.workspace = true
 description = "Local personal AI assistant powered by Ollama"
 
 [dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
 rpai-core = { path = "../rpai-core" }
 rpai-server = { path = "../rpai-server" }
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+reqwest.workspace = true

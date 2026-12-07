@@ -304,7 +304,7 @@ mod tests {
     fn does_not_search_ordinary_messages() {
         for message in [
             "Ahoj",
-            "Dobrý den, Jarvisi",
+            "Dobrý den, asistente",
             "Jak se dnes máš?",
             "Zapamatuj si, že preferuji Neovim.",
             "Co jsem říkal o tom serveru?",

@@ -1,4 +1,4 @@
-"""J.A.R.V.I.S. module: live device readings as chat context.
+"""RPAI module: live device readings as chat context.
 
 Protocol: JSON Lines over stdin/stdout (see docs/MODULES.md). Uses only the
 Python standard library and reads /sys and /proc (read-only in the sandbox).

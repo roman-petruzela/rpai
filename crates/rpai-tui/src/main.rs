@@ -1,4 +1,4 @@
-//! J.A.R.V.I.S. terminal client.
+//! RPAI terminal client.
 //!
 //! A separate process from the server, so the server can keep running as a
 //! service without a terminal. Talks to the backend over its HTTP API.

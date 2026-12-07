@@ -1,4 +1,4 @@
-# J.A.R.V.I.S.
+# RPAI
 
 A local personal AI assistant built with Rust, Axum, SQLite and Ollama. It has
 a web interface, an animated terminal client, long-term memory, selective web
@@ -16,11 +16,11 @@ search and optional local speech through Piper.
 ```bash
 ./setup.sh                    # checks Ollama, pulls models, builds everything
 cargo run --release           # server + web interface on http://127.0.0.1:3000
-cargo run --release -p jarvis-tui   # terminal client (separate process)
+cargo run --release -p rpai-tui   # terminal client (separate process)
 ```
 
 The server can run headless (for example as a systemd service). The terminal
-client connects to it over HTTP (`JARVIS_URL`), so it can also run from another
+client connects to it over HTTP (`RPAI_URL`), so it can also run from another
 machine. Both clients share the `default` session.
 
 Terminal keys: `Enter` send · `Esc` cancel generation and speech · `Ctrl+S`
@@ -35,24 +35,24 @@ its default. The most important ones:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `JARVIS_ADDR` | `0.0.0.0:3000` | Bind address. Use `127.0.0.1:3000` for local-only access. |
-| `JARVIS_API_TOKEN` | – | Requires a bearer token for `/api/*`. **Set this whenever the server is reachable from the network.** |
+| `RPAI_SERVER_ADDR` | `0.0.0.0:3000` | Bind address. Use `127.0.0.1:3000` for local-only access. |
+| `RPAI_SERVER_TOKEN` | – | Requires a bearer token for `/api/*`. **Set this whenever the server is reachable from the network.** |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama URL. |
-| `JARVIS_MODEL` | `llama3.1:8b` | Chat model. |
-| `JARVIS_MEMORY_MODEL` | chat model | Model for memory analysis. |
-| `JARVIS_KEEP_ALIVE` | `30m` | How long Ollama keeps the model loaded. |
-| `JARVIS_WEB_SEARCH` | `true` | `false` disables web search entirely. |
-| `JARVIS_MEMORY_AUTO` | `true` | Automatic memory analysis. |
-| `JARVIS_TTS_URL` | – | Piper HTTP server; enables voice. |
-| `JARVIS_MODULES_DIR` | `modules` | Module manifests (see [docs/MODULES.md](docs/MODULES.md)). |
+| `RPAI_MODELS_CHAT` | `llama3.1:8b` | Chat model. |
+| `RPAI_MODELS_CURATOR` | chat model | Model for memory analysis. |
+| `RPAI_OLLAMA_KEEP_ALIVE` | `30m` | How long Ollama keeps the model loaded. |
+| `RPAI_WEB_SEARCH` | `true` | `false` disables web search entirely. |
+| `RPAI_MEMORY_AUTO` | `true` | Automatic memory analysis. |
+| `RPAI_TTS_URL` | – | Piper HTTP server; enables voice. |
+| `RPAI_PATHS_MODULES` | `modules` | Module manifests (see [docs/MODULES.md](docs/MODULES.md)). |
 | `RUST_LOG` | `info` | Log level. |
 
 The server logs a warning at startup if it listens on a non-loopback address
-without `JARVIS_API_TOKEN`.
+without `RPAI_SERVER_TOKEN`.
 
 ## Voice (Piper)
 
-Speech is optional. Without `JARVIS_TTS_URL` everything else works normally.
+Speech is optional. Without `RPAI_TTS_URL` everything else works normally.
 
 1. Install Piper with its HTTP server (in a virtual environment):
    ```bash
@@ -73,7 +73,7 @@ Speech is optional. Without `JARVIS_TTS_URL` everything else works normally.
        --data-dir ~/.local/share/piper-voices -m cs_CZ-jirka-medium \
        --host 127.0.0.1 --port 5000
    ```
-4. Start J.A.R.V.I.S. with `JARVIS_TTS_URL=http://127.0.0.1:5000`, then enable
+4. Start RPAI with `RPAI_TTS_URL=http://127.0.0.1:5000`, then enable
    **Voice** in the web interface or press `Ctrl+T` in the terminal client.
 
 How it works: while the model is still generating, the server splits the
@@ -89,7 +89,7 @@ no audio device, playback fails and an error appears in the activity log.
 
 ## Modules and device protection
 
-J.A.R.V.I.S. is a protected core with pluggable modules. Built-in modules
+RPAI is a protected core with pluggable modules. Built-in modules
 handle web search, voice and device protection. External modules can be
 written in any language, run in a bubblewrap sandbox and talk to the core
 over JSON Lines. See **[docs/MODULES.md](docs/MODULES.md)** for the hooks,
@@ -120,7 +120,7 @@ src/
   tts.rs         /api/tts through the enabled speech module
 modules/         external modules (example: sysinfo in Python)
 docs/MODULES.md  module developer guide
-tui/             jarvis-tui terminal client (ratatui + crossterm)
+tui/             rpai-tui terminal client (ratatui + crossterm)
 static/          web interface (embedded into the server binary)
 ```
 
@@ -156,7 +156,7 @@ Request fields `use_search` and `speak` are permissions and preferences: with
   server stops generation in Ollama and saves the partial answer marked
   `interrupted`. Each answer is stored exactly once.
 - **Scheduling:** generation requests are limited by
-  `JARVIS_OLLAMA_CONCURRENCY`. Memory analysis runs in a background queue,
+  `RPAI_OLLAMA_CONCURRENCY`. Memory analysis runs in a background queue,
   only after chat has been idle, and is cancelled and re-queued as soon as a
   chat request arrives.
 - **Prompt cache:** the system prompt and history stay byte-identical across
@@ -205,11 +205,11 @@ Measured on the development machine (i5-5200U, 2 cores / 4 threads; GeForce
 
 Generation speed is limited by memory bandwidth on this CPU, and these changes
 do not alter it. What they do change: model reloads are avoided
-(`JARVIS_KEEP_ALIVE`), only new tokens are evaluated on follow-up turns
+(`RPAI_OLLAMA_KEEP_ALIVE`), only new tokens are evaluated on follow-up turns
 (stable prompt prefix), and memory analysis no longer competes with chat.
 Options worth testing, with measurements rather than assumptions:
 
-- A smaller model, such as a 3B one (`JARVIS_MODEL`, `JARVIS_MEMORY_MODEL`).
+- A smaller model, such as a 3B one (`RPAI_MODELS_CHAT`, `RPAI_MODELS_CURATOR`).
   This trades quality, especially in Czech, for speed.
 - `OLLAMA_NUM_PARALLEL=2` in the Ollama service. Background memory analysis
   then no longer evicts the chat's prompt cache, at the cost of RAM.

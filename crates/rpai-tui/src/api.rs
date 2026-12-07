@@ -1,4 +1,4 @@
-//! HTTP client for the J.A.R.V.I.S. backend, including SSE parsing.
+//! HTTP client for the RPAI backend, including SSE parsing.
 
 use futures_util::StreamExt;
 use reqwest::header::AUTHORIZATION;
@@ -19,12 +19,12 @@ impl ClientConfig {
     pub fn from_env() -> Self {
         let var = |name: &str| env::var(name).ok().filter(|v| !v.trim().is_empty());
         Self {
-            base_url: var("JARVIS_URL")
+            base_url: var("RPAI_URL")
                 .unwrap_or_else(|| "http://127.0.0.1:3000".to_string())
                 .trim_end_matches('/')
                 .to_string(),
-            token: var("JARVIS_API_TOKEN"),
-            session_id: var("JARVIS_SESSION").unwrap_or_else(|| "default".to_string()),
+            token: var("RPAI_SERVER_TOKEN"),
+            session_id: var("RPAI_SESSION").unwrap_or_else(|| "default".to_string()),
         }
     }
 }
@@ -133,7 +133,7 @@ impl std::fmt::Display for ApiError {
 
 fn describe(error: reqwest::Error) -> ApiError {
     if error.is_connect() {
-        ApiError("cannot connect to the J.A.R.V.I.S. server".into())
+        ApiError("cannot connect to the RPAI server".into())
     } else if error.is_timeout() {
         ApiError("server did not respond in time".into())
     } else {

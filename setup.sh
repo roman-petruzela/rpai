@@ -6,8 +6,8 @@ cd "$ROOT_DIR"
 
 OLLAMA_HOST="${OLLAMA_HOST:-http://127.0.0.1:11434}"
 export OLLAMA_HOST
-CHAT_MODEL="${JARVIS_MODEL:-llama3.1:8b}"
-EMBEDDING_MODEL="${JARVIS_EMBED_MODEL:-nomic-embed-text}"
+CHAT_MODEL="${RPAI_MODELS_CHAT:-llama3.1:8b}"
+EMBEDDING_MODEL="${RPAI_MODELS_EMBEDDINGS:-nomic-embed-text}"
 
 trap 'echo "[ERROR] Setup failed near line ${LINENO}." >&2' ERR
 
@@ -44,7 +44,7 @@ ollama pull "$EMBEDDING_MODEL"
 log "Checking Rust project..."
 cargo check --workspace
 
-log "Building JARVIS..."
+log "Building RPAI..."
 cargo build --workspace
 
 if [[ "${SETUP_PYTHON:-false}" == "true" ]]; then
@@ -68,10 +68,10 @@ fi
 cat <<'BANNER'
 
 ==================================================
-                    J.A.R.V.I.S.
+                    RPAI
 ==================================================
 [SETUP] Development environment is ready.
 [SETUP] Start the server with:   cargo run
-[SETUP] Terminal client:         cargo run -p jarvis-tui
+[SETUP] Terminal client:         cargo run -p rpai-tui
 ==================================================
 BANNER

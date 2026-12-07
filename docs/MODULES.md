@@ -1,6 +1,6 @@
-# J.A.R.V.I.S. modules
+# RPAI modules
 
-J.A.R.V.I.S. has a small protected **core** (chat pipeline, memory, database,
+RPAI has a small protected **core** (chat pipeline, memory, database,
 Ollama scheduling, the governor, the module loader) and **modules** that plug
 into it through well-defined hooks. Modules can be written in any language.
 
@@ -32,8 +32,8 @@ enabled monitor module:
 | Level | Effect |
 |---|---|
 | `normal` | everything allowed |
-| `reduced` | background work (memory analysis) stops, answers are limited to `JARVIS_REDUCED_MAX_TOKENS` |
-| `paused` | no generation; a request waits up to `JARVIS_GOVERNOR_MAX_WAIT_SECS`, and an answer in progress is stopped (partial text is saved) |
+| `reduced` | background work (memory analysis) stops, answers are limited to `RPAI_MODULES_REDUCED_MAX_TOKENS` |
+| `paused` | no generation; a request waits up to `RPAI_MODULES_GOVERNOR_MAX_WAIT_SECS`, and an answer in progress is stopped (partial text is saved) |
 
 Modules only *recommend*. The core decides and enforces, so a module cannot
 bypass protection.
@@ -43,7 +43,7 @@ bypass protection.
 | Name | Capability | What it does |
 |---|---|---|
 | `search` | context | DuckDuckGo search, only when a question needs current information |
-| `voice` | speech | Piper HTTP server (enabled when `JARVIS_TTS_URL` is set) |
+| `voice` | speech | Piper HTTP server (enabled when `RPAI_TTS_URL` is set) |
 | `thermal` | monitor | CPU temperature: `reduced` from 85 °C, `paused` from 95 °C, 7 °C hysteresis |
 | `power` | monitor | on battery → `reduced`; battery ≤ 25 % without charger → `paused`; a charger that keeps dropping out → `reduced` |
 | `resources` | monitor | available memory: `reduced` below 1024 MiB, `paused` below 400 MiB |
@@ -134,15 +134,15 @@ Process modules run under [bubblewrap](https://github.com/containers/bubblewrap)
 (`bwrap`) and `prlimit`:
 
 - read-only `/usr` and system libraries; no access to the user's home,
-  the J.A.R.V.I.S. database, memories or keys;
+  the RPAI database, memories or keys;
 - the module directory is mounted read-only at `/module` (working directory);
-- a private writable directory at `/data` (`JARVIS_MODULE_DATA_DIR/<name>`,
+- a private writable directory at `/data` (`RPAI_PATHS_MODULE_DATA/<name>`,
   also `$HOME`);
 - no network unless `sandbox.network` is true; `/sys` only with `sandbox.sysfs`;
 - 2 GiB address-space limit, 256 open files, a fresh environment.
 
 `"sandbox": {"disabled": true}` is ignored unless the core is started with
-`JARVIS_MODULES_ALLOW_UNSANDBOXED=true`. Only do that for code you trust.
+`RPAI_MODULES_ALLOW_UNSANDBOXED=true`. Only do that for code you trust.
 
 ## Managing modules
 
@@ -155,4 +155,4 @@ curl http://127.0.0.1:3000/api/governor                     # power level and re
 ```
 
 Enable/disable choices are stored in the database and survive restarts.
-Add `-H "Authorization: Bearer $JARVIS_API_TOKEN"` when a token is configured.
+Add `-H "Authorization: Bearer $RPAI_SERVER_TOKEN"` when a token is configured.

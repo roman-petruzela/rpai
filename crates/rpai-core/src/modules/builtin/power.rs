@@ -266,7 +266,7 @@ mod tests {
 
     #[test]
     fn reads_sysfs_layout() {
-        let root = std::env::temp_dir().join(format!("jarvis-power-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("rpai-power-{}", std::process::id()));
         for (name, kind, file, value) in [
             ("ACAD", "Mains", "online", "0"),
             ("BAT1", "Battery", "capacity", "42"),
