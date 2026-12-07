@@ -17,6 +17,7 @@ bytes.workspace = true
 tracing.workspace = true
 toml = "1.2.3"
 async-trait = "0.1.92"
+regex = "1.13.2"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

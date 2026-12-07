@@ -1,5 +1,8 @@
 //! Read access to the knowledge graph for visual clients.
 
+pub mod redact;
+pub mod store;
+
 use rpai_proto::{EdgeInfo, NodeInfo, Snapshot};
 
 use crate::{

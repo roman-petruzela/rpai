@@ -1,0 +1,67 @@
+name: web
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [v2]
+    paths:
+      - "crates/rpai-web/**"
+      - "crates/rpai-render/**"
+      - ".github/workflows/web.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  screenshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install trunk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: trunk
+
+      - name: Build web client
+        working-directory: crates/rpai-web
+        run: trunk build --release
+
+      - name: Serve dist
+        run: |
+          nohup python3 -m http.server 8081 --directory crates/rpai-web/dist > "$RUNNER_TEMP/http.log" 2>&1 &
+          curl -fsS --retry 15 --retry-connrefused --retry-delay 1 -o /dev/null http://127.0.0.1:8081/
+
+      - name: Install Playwright
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw"
+          cd "$RUNNER_TEMP/pw"
+          npm init -y > /dev/null
+          npm i playwright
+          npx playwright install --with-deps chromium
+
+      - name: Take screenshots
+        env:
+          PW_ROOT: ${{ runner.temp }}/pw
+        run: node crates/rpai-web/ci/screenshot.mjs "$RUNNER_TEMP/web-out"
+
+      - name: Upload screenshots and console log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-screenshots
+          path: |
+            ${{ runner.temp }}/web-out/screenshot.png
+            ${{ runner.temp }}/web-out/screenshot-canvas.png
+            ${{ runner.temp }}/web-out/console.log
+          if-no-files-found: warn
