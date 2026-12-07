@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="UTF-8">
+<title>RPAI – vizuální prototyp (reference)</title>
+<!--
+  REFERENČNÍ PROTOTYP VZHLEDU RPAI.
+  Rychlá JS skica, ne produkční kód. Slouží jako vizuální a pohybová reference
+  pro Rust renderer (ratatui + Ratzilla). Logiku přepiš idiomaticky v Rustu,
+  JS nekopíruj 1:1. Otevři v prohlížeči a klikej na tlačítka stavů.
+-->
+<style>
+  body{margin:0;background:#020305;color:#cfe;font-family:ui-monospace,Menlo,Consolas,monospace;display:flex;flex-direction:column;align-items:center;padding:20px}
+  #wrap{background:#04060a;border-radius:12px;padding:10px;width:min(1400px,96vw)}
+  canvas{width:100%;height:auto;display:block}
+  #btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+  button{background:transparent;color:#9fd;border:1px solid #2a4a50;border-radius:6px;padding:6px 12px;font:inherit;cursor:pointer}
+  button:hover{background:#0d1b1f}
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="c"></canvas></div>
+<div id="btns">
+<button data-s="scenario">Spustit scénář</button><button data-s="idle">Klid</button><button data-s="thinking">Přemýšlí</button><button data-s="web">Hledá na webu</button><button data-s="memory">Ukládá do paměti</button><button data-s="speaking">Mluví</button><button data-s="error">Chyba</button>
+</div>
+<script>
+const cv=document.getElementById('c'),x=cv.getContext('2d');
+const COLS=112,ROWS=48,FS=11,CH=12,FONT=FS+'px ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace';
+x.font=FONT;const CW=Math.max(6,x.measureText('M').width);
+const DPR=Math.min(2,window.devicePixelRatio||1);cv.width=COLS*CW*DPR;cv.height=ROWS*CH*DPR;x.scale(DPR,DPR);
+const N=COLS*ROWS,W=COLS*2,H=ROWS*4,S=Math.min(W,H)*0.44,PI=Math.PI;
+// --- vrstvy: braille (2x4 subpixely na buňku) + overlay znaky ---
+const bb=new Uint8Array(N),bc=new Float32Array(N*3),bi=new Float32Array(N),oc=new Array(N),ocol=new Float32Array(N*3),glr=new Uint8Array(ROWS);
+const BM=[[1,8],[2,16],[4,32],[64,128]];
+const rnd=(a,b)=>a+Math.random()*(b-a),pick=a=>a[Math.random()*a.length|0],cl=(v,a,b)=>Math.max(a,Math.min(b,v));
+const mix=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t];
+function dot(px,py,c,i){px|=0;py|=0;if(px<0||py<0||px>=W||py>=H)return;const k=(py>>2)*COLS+(px>>1);bb[k]|=BM[py&3][px&1];if(i>bi[k]){bi[k]=i;bc[k*3]=c[0];bc[k*3+1]=c[1];bc[k*3+2]=c[2];}}
+function line(x0,y0,x1,y1,c,i){const n=Math.max(Math.abs(x1-x0),Math.abs(y1-y0))|0;for(let s=0;s<=n;s++){const t=n?s/n:0;dot(x0+(x1-x0)*t,y0+(y1-y0)*t,c,i);}}
+function bez(x0,y0,x1,y1,bend,t){const mx=(x0+x1)/2,my=(y0+y1)/2,qx=mx-(y1-y0)*bend,qy=my+(x1-x0)*bend,u=1-t;return [u*u*x0+2*u*t*qx+t*t*x1,u*u*y0+2*u*t*qy+t*t*y1];}
+function curve(x0,y0,x1,y1,bend,c,i,dash,g){const n=Math.max(4,(Math.abs(x1-x0)+Math.abs(y1-y0))*1.1|0),m=g==null?1:g;for(let s=0;s<=n*m;s++){if(dash&&s%dash===1)continue;const [px,py]=bez(x0,y0,x1,y1,bend,s/n);dot(px,py,c,i);}}
+function put(cx,cy,ch,c,i){cx|=0;cy|=0;if(cx<0||cy<0||cx>=COLS||cy>=ROWS)return;const k=cy*COLS+cx;oc[k]=ch;ocol[k*3]=c[0]*i;ocol[k*3+1]=c[1]*i;ocol[k*3+2]=c[2]*i;}
+function text(cx,cy,s,c,i){for(let j=0;j<s.length;j++)if(s[j]!==' ')put(cx+j,cy,s[j],c,i);}
+// --- graf (v reálné verzi z paměti) ---
+const ICE=[150,178,205];
+const CL=[['paměť',[185,140,255]],['web',[70,225,240]],['projekty',[255,160,70]],['lidé',[255,105,165]],['nástroje',[245,215,90]],['shell',[95,235,160]]];
+const nodes=[],edges=[],hubs=[],hubEdges=[],shocks=[],fp=[];
+nodes.push({x:0,y:0,z:0,c:0,r:0,f:0,ph:0,core:1});
+CL.forEach((cl,ci)=>{const phi=Math.acos(1-2*(ci+.5)/CL.length),th=PI*(1+Math.sqrt(5))*ci;const cx=Math.sin(phi)*Math.cos(th)*1.12,cy=Math.cos(phi)*.88,cz=Math.sin(phi)*Math.sin(th)*1.12;const h=nodes.length;hubs.push(h);hubEdges.push([]);nodes.push({x:cx,y:cy,z:cz,c:ci,r:3.6,hub:1,f:0,ph:rnd(0,6)});
+for(let k=0;k<12;k++){const id=nodes.length;nodes.push({x:cx+rnd(-.48,.48),y:cy+rnd(-.4,.4),z:cz+rnd(-.48,.48),c:ci,r:rnd(.5,1.4),f:0,ph:rnd(0,6)});hubEdges[ci].push(edges.length);edges.push([h,id,0,1,rnd(-.25,.25)]);if(k>2&&Math.random()<.5)edges.push([id,id-(1+Math.random()*3|0),0,1,rnd(-.3,.3)]);}});
+hubs.forEach((h,i)=>{edges.push([h,hubs[(i+1)%hubs.length],1,1,rnd(-.25,.25)]);});
+for(let i=0;i<30;i++){const a=1+(Math.random()*(nodes.length-1)|0),b=1+(Math.random()*(nodes.length-1)|0);if(nodes[a].c!==nodes[b].c)edges.push([a,b,1,1,rnd(-.3,.3)]);}
+const dust=[];for(let i=0;i<140;i++)dust.push([rnd(-2.6,2.6),rnd(-1.8,1.8),rnd(-2.6,2.6),rnd(0,6)]);
+// --- stavy ---
+const SC={idle:[120,210,235],thinking:[185,140,255],web:[70,225,240],memory:[185,140,255],speaking:[110,235,175],error:[255,70,80]};
+const SN={idle:'nečinný',thinking:'přemýšlí',web:'hledá na webu',memory:'ukládá do paměti',speaking:'mluví',error:'chyba'};
+const FOC={web:1,memory:0};
+const SAY=["Dobrý večer, pane. Ratatui vydalo novou verzi. Dovolil jsem si to zapsat.","Ach, rpbot-rs. Ano. Vím o něm víc, než byste čekal.","Rešerše hotová. Dvanáct stránek. Jedna z nich byla… zajímavá."];
+const ASK=["zjisti, co je nového v ratatui a ulož si to","co víš o mém projektu rpbot-rs?","pracuj na rešerši GPU pro acer-01 a nezastavuj se"];
+const LOGS={thinking:["core  plánuji úkol: 3 kroky","mem   recall 'rpbot-rs' 0.83","mem   recall 'acer-01' 0.71","core  nástroj → web.search"],web:["web   GET duckduckgo ?q=ratatui","web   čtu 4 stránky","web   2 341 tokenů extrahováno","link  web → jádro"],memory:["mem   + uzel 'ratatui 0.30'","mem   + hrana ratatui → rpai","mem   sloučeny 2 duplicity","link  jádro → paměť"],speaking:["out   streamuji odpověď","core  persona: butler v0.3"],error:["ERR   ollama timeout 30s","ERR   opakuji pokus 2/3"],idle:["sys   čekám na vstup"]};
+const SEQ=[['idle',5],['thinking',3.2],['web',5.5],['memory',5],['speaking',7],['idle',4],['thinking',2.5],['error',3],['speaking',6]];
+let state='idle',hold=0,stT=0,cyc=0,logs=[],t=0,last=performance.now(),lastDraw=0,pulses=[],tok=0,spark=[],say='',sayPos=0,ask=ASK[0],askPos=0,blinkT=2,logT=0,lookT=0,tickT=3,tick=null,tickL=0,frameN=0,headGlow=0;
+const cam={yaw:0,pitch:.34,D:2.9,tx:0,ty:0,tz:0,sc:1};
+const E={smile:.5,skew:.22,open:0,wide:0,bIL:0,bOL:0,bIR:.03,bOR:.07,roll:.06};
+let hy=0,hp=0,hyT=0,hpT=0,headBuf=[],freeze=0,frOff=0;
+const ANC=[[-.6,.34,.2],[.6,.34,.2],[0,.97,.08],[-.42,.72,-.38],[.42,.72,-.38],[0,.3,-.72]];
+let fmap=[0,1,2,3,4,5],mapT=0;const portF=new Float32Array(6);
+function addLog(s){logs.push(s);if(logs.length>8)logs.shift();}
+function setState(s){state=s;stT=0;addLog(LOGS[s][0]);if(s==='speaking'){say=pick(SAY);sayPos=0;}if(s==='idle'){ask=pick(ASK);askPos=0;}}
+document.querySelectorAll('#btns button').forEach(b=>b.onclick=()=>{if(b.dataset.s==='scenario'){cyc=0;hold=0;setState('idle');}else{setState(b.dataset.s);hold=9;}});
+// --- hlava: SDF + raymarching do ASCII ---
+function ell(x,y,z,a,b,c){const xa=x/a,yb=y/b,zc=z/c,k0=Math.sqrt(xa*xa+yb*yb+zc*zc),k1=Math.sqrt(xa*xa/(a*a)+yb*yb/(b*b)+zc*zc/(c*c))||1e-6;return k0*(k0-1)/k1;}
+function smin(a,b,k){const h=Math.max(k-Math.abs(a-b),0)/k;return Math.min(a,b)-h*h*k*.25;}
+let MAT=0;
+function sdf(px,py,pz,wantMat){const ax=Math.abs(px),sgn=px<0?0:1;
+let d=ell(px,py-.18,pz,.64,.8,.72);
+d=smin(d,ell(px,py+.36,pz-.1,.47,.42,.55),.25);
+d=smin(d,ell(px,py+.78,pz-.3,.15,.13,.15),.2);
+d=smin(d,ell(ax-.39,py+.02,pz-.38,.19,.13,.24),.12);
+d=smin(d,ell(ax-.66,py-.02,pz-.02,.07,.17,.12),.06);
+const bI=sgn?E.bIR:E.bIL,bO=sgn?E.bOR:E.bOL;
+d=smin(d,ell(ax-.15,py-(.33+bI),pz-.63,.085,.035,.07),.05);
+d=smin(d,ell(ax-.33,py-(.34+bO),pz-.57,.1,.035,.07),.05);
+d=-smin(-d,ell(ax-.24,py-.17,pz-.66,.14,.095,.16),.06);
+d=Math.min(d,Math.hypot(ax-.24,py-.16,pz-.57)-.095);
+d=smin(d,ell(px,py,pz-.72,.05,.19,.1),.05);d=smin(d,ell(px,py+.17,pz-.77,.07,.055,.065),.04);
+d=smin(d,ell(px,py+.46,pz-.66,.24+E.wide*.5,.065,.08),.05);
+const yy=py+.46-E.smile*px*px*2.4-E.skew*px;
+d=-smin(-d,ell(px,yy,pz-.72,.24+E.wide,.012+E.open*.1,.2),.03);
+d=smin(d,ell(px,py+1.05,pz+.05,.26,.45,.26),.15);
+const qx=Math.hypot(px-.24,py-.165)-.155,m=Math.hypot(qx,pz-.72)-.018; // monokl (torus)
+if(wantMat)MAT=m<d?1:0;
+return Math.min(d,m);}
+const HK=1.0,HC=48,HR=26,OY=-.22,hc0=(COLS>>1)-(HC>>1),hr0=(ROWS>>1)-(HR>>1)+1;
+const RAMP=".'`^,:;Il!i~+_-?][}{1)(|/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$";
+function fwd(X,Y,Z){const cr=Math.cos(E.roll),sr=Math.sin(E.roll),cp=Math.cos(hp),sp=Math.sin(hp),cy=Math.cos(hy),sy=Math.sin(hy);[X,Y]=[X*cr-Y*sr,X*sr+Y*cr];[Y,Z]=[Y*cp-Z*sp,Y*sp+Z*cp];[X,Z]=[X*cy+Z*sy,-X*sy+Z*cy];return [X,Y,Z];}
+function hproj(X,Y,Z){const q=2.4/HK/(3.2-Z);return [hc0+X*q*(HR/2)*CH/CW+HC/2-.5,hr0+HR/2-(Y-OY)*q*(HR/2)-.5];}
+function headRender(){const cy=Math.cos(hy),sy=Math.sin(hy),cp=Math.cos(hp),sp=Math.sin(hp),cr=Math.cos(E.roll),sr=Math.sin(E.roll);
+const inv=(X,Y,Z)=>{[X,Z]=[X*cy-Z*sy,X*sy+Z*cy];[Y,Z]=[Y*cp+Z*sp,-Y*sp+Z*cp];[X,Y]=[X*cr+Y*sr,-X*sr+Y*cr];return [X,Y,Z];};
+let [lx,ly,lz]=inv(-.5,.55,.68);const res=[];
+for(let r=0;r<HR;r++)for(let c=0;c<HC;c++){const u=(c+.5-HC/2)/(HR/2)*CW/CH,v=-(r+.5-HR/2)/(HR/2);let dx=u*HK,dy=v*HK,dz=-2.4;const l=Math.hypot(dx,dy,dz);[dx,dy,dz]=inv(dx/l,dy/l,dz/l);let [ox,oy,oz]=inv(0,OY,3.2);
+const cx=ox,cy2=oy+.25,cz=oz,b=cx*dx+cy2*dy+cz*dz,cc=cx*cx+cy2*cy2+cz*cz-2.25,disc=b*b-cc;if(disc<0)continue;
+let tt=Math.max(0,-b-Math.sqrt(disc)),hit=false,px,py,pz;for(let s=0;s<34;s++){px=ox+dx*tt;py=oy+dy*tt;pz=oz+dz*tt;const d=sdf(px,py,pz);if(d<.004){hit=true;break;}tt+=d*.92;if(tt>5)break;}
+if(!hit)continue;sdf(px,py,pz,true);const mat=MAT,e=.01;
+const a=sdf(px+e,py-e,pz-e),b2=sdf(px-e,py-e,pz+e),c3=sdf(px-e,py+e,pz-e),d4=sdf(px+e,py+e,pz+e);let nx=a-b2-c3+d4,ny=-a-b2+c3+d4,nz=-a+b2-c3+d4;const nl=Math.hypot(nx,ny,nz)||1;nx/=nl;ny/=nl;nz/=nl;
+let lum=Math.max(0,nx*lx+ny*ly+nz*lz)*.92+.05;const spec=Math.pow(Math.max(0,nx*(lx-dx)/2+ny*(ly-dy)/2+nz*(lz-dz)/2),24);const rim=Math.pow(1-Math.max(0,-(nx*dx+ny*dy+nz*dz)),2.6);res.push([c,r,Math.min(1,lum+spec*.6),rim,mat]);}return res;}
+function spawnFiber(i,dir){fp.push({i,t:dir>0?0:1,dir,v:rnd(.7,1.2)});}
+function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;t+=dt;stT+=dt;
+if(hold>0)hold-=dt;else{const cur=SEQ[cyc%SEQ.length];if(stT>cur[1]){cyc++;setState(SEQ[cyc%SEQ.length][0]);}}
+if(now-lastDraw<32){requestAnimationFrame(frame);return;}const fdt=(now-lastDraw)/1000;lastDraw=now;frameN++;
+bb.fill(0);bi.fill(0);oc.fill(null);glr.fill(0);
+const sc=SC[state],foc=FOC[state],red=[255,60,70],k=1-Math.exp(-fdt*1.8);
+// --- kamera / režisér ---
+let tD=2.9,tT=[0,0,0],tSc=1,yawV=.14;
+if(state==='thinking'){tD=2.65;tSc=.85;yawV=.5;}else if(state==='speaking'){tD=3.2;}else if(state==='error'){yawV=.04;}
+if(foc!=null){const h=nodes[hubs[foc]],phi=Math.atan2(h.x,h.z),ty=phi-PI+.85;let df=((ty-cam.yaw+PI)%(2*PI)+2*PI)%(2*PI)-PI;cam.yaw+=df*k*1.3;tD=2.1;tT=[h.x*.22,h.y*.22,h.z*.22];}else cam.yaw+=fdt*yawV;
+cam.D+=(tD-cam.D)*k;cam.sc+=(tSc-cam.sc)*k*1.5;cam.tx+=(tT[0]-cam.tx)*k;cam.ty+=(tT[1]-cam.ty)*k;cam.tz+=(tT[2]-cam.tz)*k;cam.pitch+=((.34+Math.sin(t*.21)*.1)-cam.pitch)*k;
+const ca=Math.cos(cam.yaw),sa=Math.sin(cam.yaw),cb=Math.cos(cam.pitch),sb=Math.sin(cam.pitch);
+const proj=(px,py,pz)=>{px-=cam.tx;py-=cam.ty;pz-=cam.tz;let X=px*ca-pz*sa,Z=px*sa+pz*ca,Y=py*cb-Z*sb;Z=py*sb+Z*cb;const p=2.8/Math.max(.35,cam.D+Z);return [W/2+X*S*p*1.3,H/2+Y*S*p*.95,Z,p];};
+// --- pozadí: 3D prach + orbitální dráhy ---
+for(const d of dust){const [sx,sy,z]=proj(d[0],d[1]+Math.sin(t*.3+d[3])*.05,d[2]);dot(sx,sy,ICE,cl(.32-z*.08,.08,.4));}
+for(let ring=0;ring<2;ring++){const R=1.85,tl=ring?.9:-.5,sp=ring?t*.08:-t*.05;for(let a=0;a<=160;a++){const an=a/160*2*PI+sp;let X=Math.cos(an)*R,Y=0,Z=Math.sin(an)*R;[Y,Z]=[Y*Math.cos(tl)-Z*Math.sin(tl),Y*Math.sin(tl)+Z*Math.cos(tl)];const [sx,sy,z]=proj(X*cam.sc,Y*cam.sc,Z*cam.sc);const i=cl(.26-z*.06,.06,.3);if(a%2===0)dot(sx,sy,ICE,i);if(a%10===0){dot(sx,sy-1,ICE,i*1.6);dot(sx,sy+1,ICE,i*1.6);}}}
+// --- síť ---
+for(const n of nodes){const j=n.core?0:(state==='thinking'?.045:.022);const [sx,sy,Z,p]=proj(n.x*cam.sc+Math.sin(t*.8+n.ph)*j,n.y*cam.sc+Math.cos(t*.7+n.ph)*j,n.z*cam.sc);n.sx=sx;n.sy=sy;n.p=p;n.d=cl((1.5-Z)/2.1,.18,1);n.f*=Math.pow(.15,fdt);if(n.born){shocks.push({x:sx,y:sy,r:1,l:1,c:CL[n.c][1]});n.born=0;}}
+const colOf=(ci,on)=>on?CL[ci][1]:mix(ICE,CL[ci][1],.18);
+for(const e of edges){if(e[3]<1)e[3]=Math.min(1,e[3]+fdt*1.1);const a=nodes[e[0]],b=nodes[e[1]];const ci=a.c,on=foc!=null&&(a.c===foc||b.c===foc);let c=colOf(ci,on||state==='thinking');if(state==='error'&&Math.random()<.45)c=mix(c,red,.7);let i=(a.d+b.d)/2*(e[2]===0?.5:.3);if(on)i*=1.9;else if(foc!=null)i*=.6;i*=1+Math.max(a.f,b.f)*.9;if(e[3]<1){i=1;c=mix(c,[255,255,255],.5);}curve(a.sx,a.sy,b.sx,b.sy,e[4],c,Math.min(1,i),i<.3?3:0,e[3]);}
+const rate=state==='thinking'?12:state==='web'?8:state==='memory'?5:state==='speaking'?4:state==='error'?1.5:1;
+if(Math.random()<rate*fdt){let e,dir=Math.random()<.5;for(let q=0;q<14;q++){e=edges[Math.random()*edges.length|0];if(foc==null)break;const a=nodes[e[0]],b=nodes[e[1]];if(state==='web'&&(a.c===foc||b.c===foc)){dir=true;break;}if(state==='memory')break;}pulses.push({e,t:0,v:rnd(.6,1.3),dir});}
+if(state==='memory'&&nodes.length<150&&stT%1<fdt*1.2&&stT>.8){const h=hubs[0],hn=nodes[h],id=nodes.length;nodes.push({x:hn.x+rnd(-.55,.55),y:hn.y+rnd(-.45,.45),z:hn.z+rnd(-.55,.55),c:0,r:rnd(1,1.8),f:3,ph:rnd(0,6),born:1});hubEdges[0].push(edges.length);edges.push([h,id,0,0,rnd(-.3,.3)]);edges.push([id,1+(Math.random()*(id-1)|0),1,0,rnd(-.3,.3)]);addLog(pick(LOGS.memory));}
+for(let q=pulses.length-1;q>=0;q--){const P=pulses[q];P.t+=P.v*fdt*1.5;let a=nodes[P.e[0]],b=nodes[P.e[1]],bend=P.e[4];if(P.dir){[a,b]=[b,a];bend=-bend;}if(P.t>=1){b.f=Math.max(b.f,1.4);if(b.hub&&state==='web'&&b.c===foc&&Math.random()<.6)spawnFiber(b.c,-1);pulses.splice(q,1);continue;}const c=mix(CL[a.c][1],[255,255,255],.55);for(let s=0;s<8;s++){const tt=Math.max(0,P.t-s*.022);const [px,py]=bez(a.sx,a.sy,b.sx,b.sy,bend,tt);dot(px,py,c,1-s*.1);}const [hx,hy2]=bez(a.sx,a.sy,b.sx,b.sy,bend,P.t);dot(hx+1,hy2,c,1);dot(hx,hy2+1,c,1);dot(hx+1,hy2+1,c,1);}
+for(let q=shocks.length-1;q>=0;q--){const s=shocks[q];s.r+=fdt*50;s.l-=fdt*.9;if(s.l<=0){shocks.splice(q,1);continue;}const n=Math.max(12,s.r*3|0);for(let a=0;a<n;a++){const an=a/n*2*PI;dot(s.x+Math.cos(an)*s.r,s.y+Math.sin(an)*s.r*.9,mix(s.c,[255,255,255],.4),s.l);}}
+for(const n of nodes){if(n.core)continue;const on=(foc!=null&&n.c===foc)||state==='thinking'||n.f>.3;let c=colOf(n.c,on);if(n.f>.05)c=mix(c,[255,255,255],Math.min(1,n.f*.45));if(state==='error'&&n.hub)c=mix(c,red,.6);let i=n.d*(on?1:.7)*(.8+n.f*.3);if(foc!=null&&n.c!==foc)i*=.55;
+if(n.hub){const R=n.r*n.p*(1+Math.min(n.f,2)*.4)+Math.sin(t*2+n.ph)*.5,m=Math.max(14,R*6|0);for(let a=0;a<m;a++){const an=a/m*2*PI;dot(n.sx+Math.cos(an)*R,n.sy+Math.sin(an)*R,c,Math.min(1,i*1.1));}for(let a=0;a<4;a++){const an=a/4*2*PI+t*.6;dot(n.sx+Math.cos(an)*(R+2),n.sy+Math.sin(an)*(R+2),c,i*.7);}dot(n.sx,n.sy,c,1);dot(n.sx+1,n.sy,c,1);dot(n.sx,n.sy+1,c,1);dot(n.sx+1,n.sy+1,c,1);const lbl='['+CL[n.c][0]+']';text((n.sx/2|0)-(lbl.length>>1),(n.sy/4|0)-Math.ceil(R/4)-1,lbl,on?CL[n.c][1]:ICE,Math.min(1,n.d*(on?1.1:.6)));}
+else{const R=n.r*n.p*(1+Math.min(n.f,2)*.6);if(R<1.1)dot(n.sx,n.sy,c,Math.min(1,i));else{const Ri=Math.ceil(R);for(let dy=-Ri;dy<=Ri;dy++)for(let dx=-Ri;dx<=Ri;dx++)if(dx*dx+dy*dy<=R*R)dot(n.sx+dx,n.sy+dy,c,Math.min(1,i));}}}
+// --- mimika podle stavu ---
+const T={smile:.5,skew:.22,open:0,wide:0,bIL:0,bOL:0,bIR:.03,bOR:.07,roll:.06};
+const HX=(hc0+HC/2)*2,HYc=(hr0+HR*.4)*4;lookT-=fdt;
+if(state==='idle'){tickT-=fdt;if(tickT<0&&!tick){tick=pick(['raise','grin','side','tilt']);tickL=tick==='grin'?.9:1.4;tickT=rnd(3,6);}if(tick){tickL-=fdt;if(tick==='raise'){T.bIL=.05;T.bOL=.08;}if(tick==='grin'){T.smile=1.35;T.wide=.06;T.open=.15;}if(tick==='side'){hyT=.75;hpT=.05;}if(tick==='tilt'){T.roll=.22;}if(tickL<0)tick=null;}if(!tick||tick!=='side'){hyT=Math.sin(t*.3)*.18;hpT=Math.sin(t*.45)*.05;}}else tick=null;
+if(state==='thinking'){Object.assign(T,{smile:.05,skew:.1,wide:-.07,bIL:-.03,bOL:.03,bIR:-.03,bOR:.04,roll:-.08});if(lookT<0){hyT=rnd(-.45,.45);hpT=rnd(-.4,-.15);lookT=rnd(.5,1);}}
+if(state==='web'||state==='memory'){const h=nodes[hubs[foc]];hyT=cl((h.sx-HX)/W*2.2,-.9,.9);hpT=cl((h.sy-HYc)/H*1.4,-.45,.45);if(state==='web')Object.assign(T,{smile:.1,skew:.05,bIL:-.025,bOL:-.01,bIR:-.025,bOR:-.01,roll:0});else Object.assign(T,{smile:.85,skew:.15,bIL:.04,bOL:.03,bIR:.05,bOR:.07,roll:.1});}
+if(state==='speaking'){const amp=Math.max(0,Math.sin(t*13)*Math.sin(t*4.7));Object.assign(T,{smile:.35,skew:.15,open:cl(amp+rnd(-.1,.1),0,1),bIL:amp*.03,bOL:amp*.02,bIR:.03+amp*.03,bOR:.07,roll:.04+Math.sin(t*.8)*.04});hyT=Math.sin(t*.9)*.15;hpT=Math.sin(t*3.1)*.06;}
+if(state==='error'){Object.assign(T,{smile:-.7,skew:-.15,open:.08,bIL:.05,bOL:-.02,bIR:.05,bOR:-.02,roll:-.05});hyT=0;hpT=.1;}
+for(const kk in T)E[kk]+=(T[kk]-E[kk])*(kk==='open'?.6:.22);
+hy+=(hyT-hy)*(state==='thinking'?.3:.14);hp+=(hpT-hp)*.14;
+if(freeze>0)freeze--;else if(frameN%2===0){headBuf=headRender();frOff=0;if(Math.random()<(state==='error'?.06:.015)){freeze=2+(Math.random()*4|0);frOff=pick([-1,1,2]);}}
+// --- nervová vlákna hlava ↔ huby ---
+const ap=ANC.map(a=>{const [X,Y,Z]=fwd(a[0],a[1],a[2]);const [c,r]=hproj(X,Y,Z);const px=(c+frOff)*2+1,py=r*4+2;return {x:px,y:py,z:Z,ang:Math.atan2(py-HYc,px-HX)};});
+mapT-=fdt;if(mapT<0){mapT=.6;const ha=hubs.map(h=>Math.atan2(nodes[h].sy-HYc,nodes[h].sx-HX));const ho=[0,1,2,3,4,5].sort((a,b)=>ha[a]-ha[b]),ao=[0,1,2,3,4,5].sort((a,b)=>ap[a].ang-ap[b].ang);const cost=m=>{let s=0;for(let i=0;i<6;i++){let d=Math.abs(ha[i]-ap[m[i]].ang);d=Math.min(d,2*PI-d);s+=d;}return s;};let best=fmap,bc0=cost(fmap);for(let o=0;o<6;o++){const m=[];for(let i=0;i<6;i++)m[ho[i]]=ao[(i+o)%6];const cc=cost(m);if(cc<bc0*.85){bc0=cc;best=m;}}fmap=best;}
+const fr=state==='thinking'?9:state==='memory'?6:state==='speaking'?3:state==='web'?2:state==='error'?.8:.7;
+if(Math.random()<fr*fdt){if(state==='memory')spawnFiber(0,1);else if(state==='web')spawnFiber(1,-1);else if(state==='speaking')spawnFiber(Math.random()*6|0,1);else spawnFiber(Math.random()*6|0,Math.random()<.5?1:-1);}
+for(let i=0;i<6;i++){const a=ap[fmap[i]],h=nodes[hubs[i]];const on=foc===i||state==='thinking';let c=on?CL[i][1]:mix(ICE,CL[i][1],.3);if(state==='error')c=mix(c,red,.5);const base=on?.55:.16+h.d*.12,flow=(t*(state==='web'?-26:26))|0;
+for(const bend of [.1,.16]){const n=Math.max(8,(Math.abs(h.sx-a.x)+Math.abs(h.sy-a.y))*1.1|0);for(let s=0;s<=n;s++){const [px,py]=bez(a.x,a.y,h.sx,h.sy,bend+Math.sin(t*1.3+i)*.02,s/n);const lit=on&&(((s+flow)%10)+10)%10<3;dot(px,py,lit?mix(c,[255,255,255],.3):c,lit?1:base);}}}
+for(let q=fp.length-1;q>=0;q--){const P=fp[q];P.t+=P.dir*P.v*fdt*1.1;const a=ap[fmap[P.i]],h=nodes[hubs[P.i]];if(P.t>=1){h.f=Math.max(h.f,1.6);const he=hubEdges[P.i];for(let z=0;z<3;z++)pulses.push({e:edges[pick(he)],t:0,v:rnd(.8,1.4),dir:false});fp.splice(q,1);continue;}if(P.t<=0){portF[fmap[P.i]]=1;headGlow=Math.min(1,headGlow+.35);fp.splice(q,1);continue;}const c=mix(CL[P.i][1],[255,255,255],.6);for(let s=0;s<9;s++){const tt=cl(P.t-P.dir*s*.02,0,1);const [px,py]=bez(a.x,a.y,h.sx,h.sy,.13,tt);dot(px,py,c,1-s*.09);}const [hx,hy2]=bez(a.x,a.y,h.sx,h.sy,.13,P.t);for(let u=-1;u<=1;u++)for(let v=-1;v<=1;v++)dot(hx+u,hy2+v,[255,255,255],1);}
+// --- límec, motýlek, řetízek monoklu ---
+const neck=fwd(0,-1.38,.15);const [nc,nr]=hproj(neck[0]*.4,neck[1],neck[2]);const nx=(nc+frOff)*2,ny=nr*4;const suit=[150,165,185];
+line(nx-6,ny-2,nx-28,ny+10,suit,.55);line(nx+6,ny-2,nx+28,ny+10,suit,.55);line(nx-6,ny-2,nx-2,ny+6,suit,.7);line(nx+6,ny-2,nx+2,ny+6,suit,.7);line(nx-28,ny+10,nx-70,ny+20,suit,.35);line(nx+28,ny+10,nx+70,ny+20,suit,.35);
+const bt=mix(sc,[255,255,255],.15);for(let s=-1;s<=1;s+=2)for(let y=-3;y<=3;y++)line(nx+s*2,ny+3,nx+s*11,ny+3+y,bt,.9);for(let a=-1;a<=1;a++)for(let b=2;b<=4;b++)dot(nx+a,ny+b,[255,255,255],1);
+const mono=fwd(.36,.05,.72);const [mc,mr]=hproj(mono[0],mono[1],mono[2]);const gold=[245,205,120];
+if(mono[2]>-.1){const sx=(mc+frOff)*2+1,sy=mr*4+2,ex=nx+16,ey=ny+4;for(let s=0;s<=40;s++){const tt=s/40,px=sx+(ex-sx)*tt+Math.sin(tt*PI)*6,py=sy+(ey-sy)*tt+Math.sin(tt*PI)*10;if(s%2===0)dot(px,py,gold,.75);}}
+// --- hlava jako overlay ---
+headGlow*=Math.pow(.2,fdt);
+const base=mix(state==='error'?[255,185,185]:[205,225,238],sc,headGlow*.45),hfl=Math.random()<.025?.5:1;
+for(const [c,r,lum,rim,mat] of headBuf){const ch=RAMP[Math.min(RAMP.length-1,lum*RAMP.length|0)];let col=mat===1?mix(gold,[255,255,255],lum*.4):mix(base,sc,Math.min(1,rim*.85+headGlow*.2));put(hc0+c+frOff,hr0+r,ch,col,(mat===1?.6+lum*.5:.28+lum*.78+headGlow*.15)*hfl);}
+for(let i=0;i<6;i++){const ai=fmap[i],a=ap[ai];portF[ai]*=Math.pow(.1,fdt);if(a.z>.02){const on=foc===i||state==='thinking';put(a.x>>1,a.y>>2,portF[ai]>.3?'◆':'◈',mix(on?CL[i][1]:mix(ICE,CL[i][1],.4),[255,255,255],portF[ai]*.6),on||portF[ai]>.2?1:.65);}}
+blinkT-=fdt;let blink=false;if(blinkT<0){blink=true;if(blinkT<-.12)blinkT=rnd(2.5,5.5);}
+for(const ex of [-.24,.24]){const [X3,Y2,Z3]=fwd(ex,.16,.66);if(Z3>.2){const [c,r]=hproj(X3,Y2,Z3);const right=ex>0;put(c+frOff,r,blink?'─':(state==='error'?'✕':(right?'◉':'●')),state==='error'?red:mix(sc,[255,255,255],right?.35:0),right?1:.85);}}
+if(Math.random()<.02&&mono[2]>0)put(mc+frOff-1,mr-1,'✦',[255,255,255],1);
+// --- HUD ---
+const dim=[90,140,150],c0=[110,175,185];
+text(0,0,'┏━━',c0,.8);text(COLS-3,0,'━━┓',c0,.8);text(0,ROWS-1,'┗━━',c0,.8);text(COLS-3,ROWS-1,'━━┛',c0,.8);
+text(4,0,'rpai',[220,235,240],1);text(9,0,'· lattice/01 · acer-01 · qwen3:4b',dim,.75);
+const lab=' '+SN[state]+' ';put(COLS-lab.length-6,0,'▌',sc,1);text(COLS-lab.length-5,0,lab,sc,Math.sin(t*5)>-.4?1:.55);
+logT+=fdt;if(logT>1.1&&state!=='idle'&&state!=='memory'){logT=0;addLog(pick(LOGS[state]));}
+logs.forEach((l,i)=>{text(2,3+i,l.slice(0,34),l.startsWith('ERR')?red:[130,190,200],.25+.7*(i+1)/logs.length);});
+text(COLS-17,3,'neurony '+String(nodes.length-1).padStart(5),dim,.7);text(COLS-17,4,'synapse '+String(edges.length).padStart(5),dim,.7);text(COLS-17,5,'vlákna  '+String(fp.length).padStart(5),dim,.7);
+// tok/s + sparkline vpravo dole, nad řádkem promptu
+const target=state==='speaking'?rnd(2.2,3.4):state==='thinking'||state==='web'?rnd(1.2,2.4):state==='memory'?rnd(.6,1.2):0;tok+=(target-tok)*.08;if(Math.random()<.3){spark.push(tok);if(spark.length>24)spark.shift();}
+const SP='▁▂▃▄▅▆▇█';text(COLS-38,ROWS-3,'tok/s '+tok.toFixed(1).padStart(4),dim,.75);spark.forEach((v,i)=>put(COLS-27+i,ROWS-3,SP[Math.min(7,Math.round(v/3.4*7))],sc,.85));
+const cur=Math.sin(t*8)>0?'▊':' ';let pr;if(state==='speaking'){sayPos=Math.min(say.length,sayPos+fdt*26);pr='rpai › '+say.slice(0,sayPos|0)+cur;}else if(state==='idle'){if(stT>.6)askPos=Math.min(ask.length,askPos+fdt*20);pr='nek › '+ask.slice(0,askPos|0)+cur;}else pr='nek › '+ask+'   · '+SN[state]+'…';
+text(4,ROWS-2,pr.slice(0,COLS-8),state==='speaking'?[215,240,235]:[140,195,205],.95);
+// --- glitch (klidná verze, i pro chybu) ---
+const gA=state==='error'?.35:.03;
+if(Math.random()<gA){const r0=2+(Math.random()*(ROWS-5)|0),h=1+(Math.random()*3|0),sh=(Math.random()<.5?-1:1)*(1+(Math.random()*6|0));for(let r=r0;r<Math.min(ROWS-2,r0+h);r++){glr[r]=1;const bs=r*COLS,tb_=bb.slice(bs,bs+COLS),to=oc.slice(bs,bs+COLS),ti=bi.slice(bs,bs+COLS),tc=bc.slice(bs*3,(bs+COLS)*3),tco=ocol.slice(bs*3,(bs+COLS)*3);for(let c=0;c<COLS;c++){const s=(c-sh+COLS)%COLS;bb[bs+c]=tb_[s];oc[bs+c]=to[s];bi[bs+c]=ti[s];for(let z=0;z<3;z++){bc[(bs+c)*3+z]=tc[s*3+z];ocol[(bs+c)*3+z]=tco[s*3+z];}}}
+const ncr=state==='error'?40:6;for(let q=0;q<ncr;q++)put(Math.random()*COLS,2+Math.random()*(ROWS-4),pick('▓▒░#$%&@!?<>/\\┼╳'),Math.random()<.5?red:pick(CL)[1],rnd(.5,1));}
+// --- vykreslení mřížky ---
+x.fillStyle='#04060a';x.fillRect(0,0,COLS*CW,ROWS*CH);x.font=FONT;x.textBaseline='top';
+for(let kk=0;kk<N;kk++){let ch,r,gg,b;const o=oc[kk];if(o!=null){if(o===' ')continue;ch=o;r=ocol[kk*3];gg=ocol[kk*3+1];b=ocol[kk*3+2];}else if(bb[kk]){ch=String.fromCharCode(0x2800+bb[kk]);const i=bi[kk];r=bc[kk*3]*i;gg=bc[kk*3+1]*i;b=bc[kk*3+2]*i;}else continue;
+const row=(kk/COLS)|0,px=(kk%COLS)*CW,py=row*CH;if(glr[row]){x.fillStyle='rgba(255,40,90,.55)';x.fillText(ch,px+1.6,py);x.fillStyle='rgba(40,230,255,.55)';x.fillText(ch,px-1.6,py);}
+x.fillStyle='rgb('+(r|0)+','+(gg|0)+','+(b|0)+')';x.fillText(ch,px,py);}
+x.fillStyle='rgba(0,0,0,.2)';for(let y=0;y<ROWS*CH;y+=3)x.fillRect(0,y,COLS*CW,1);
+requestAnimationFrame(frame);}
+setState('idle');requestAnimationFrame(frame);
+</script>
+</body>
+</html>
