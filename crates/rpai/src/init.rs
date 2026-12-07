@@ -22,6 +22,10 @@ fn ask(prompt: &str, default: &str) -> io::Result<String> {
     })
 }
 
+pub fn confirm(prompt: &str, default: bool) -> io::Result<bool> {
+    yes(prompt, default)
+}
+
 fn yes(prompt: &str, default: bool) -> io::Result<bool> {
     let answer = ask(prompt, if default { "y" } else { "n" })?;
     Ok(matches!(

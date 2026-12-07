@@ -25,7 +25,19 @@ enum Command {
     /// Run the server (API, WebSocket events and web client).
     Serve,
     /// Open the terminal client.
-    Tui,
+    Tui {
+        /// Server URL (default: from the config).
+        #[arg(long)]
+        url: Option<String>,
+        /// No 3D head, fewer effects.
+        #[arg(long)]
+        lite: bool,
+        #[arg(long)]
+        reduced_motion: bool,
+        /// Force the 256-colour palette.
+        #[arg(long = "256")]
+        ansi256: bool,
+    },
     /// Check Ollama, models, Docker, ports and configuration.
     Doctor {
         /// Also measure model speed (slow on CPU-only machines).
@@ -50,17 +62,94 @@ fn init_logging() {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let cli = Cli::parse();
-    match cli.command.unwrap_or(Command::Tui) {
+    match cli.command.unwrap_or(Command::Tui {
+        url: None,
+        lite: false,
+        reduced_motion: false,
+        ansi256: false,
+    }) {
         Command::Serve => serve().await,
-        Command::Tui => tui(),
+        Command::Tui {
+            url,
+            lite,
+            reduced_motion,
+            ansi256,
+        } => tui(url, lite, reduced_motion, ansi256).await,
         Command::Doctor { bench } => doctor_command(bench).await,
         Command::Init => init::run().await,
         Command::Import { path } => init::import(path),
     }
 }
 
-fn tui() -> Result<(), Box<dyn Error>> {
-    Err("the terminal client is not built into this binary yet".into())
+async fn tui(
+    url: Option<String>,
+    lite: bool,
+    reduced_motion: bool,
+    ansi256: bool,
+) -> Result<(), Box<dyn Error>> {
+    let config = Config::load()?;
+    let url = url
+        .or_else(|| std::env::var("RPAI_URL").ok())
+        .unwrap_or_else(|| format!("http://{}", config.address));
+    if !server_up(&url).await {
+        let local = url.contains("127.0.0.1") || url.contains("localhost");
+        if local
+            && init::confirm(
+                "The server is not running. Start it in the background?",
+                true,
+            )?
+        {
+            start_server(&url).await?;
+        } else {
+            return Err(format!("cannot reach {url}; start it with `rpai serve`").into());
+        }
+    }
+    rpai_tui::run(rpai_tui::Options {
+        url,
+        token: config.api_token.clone(),
+        lite,
+        reduced_motion,
+        ansi256,
+        ..Default::default()
+    })
+    .await?;
+    Ok(())
+}
+
+async fn server_up(url: &str) -> bool {
+    reqwest::Client::new()
+        .get(format!("{}/api/status", url.trim_end_matches('/')))
+        .timeout(std::time::Duration::from_secs(2))
+        .send()
+        .await
+        .is_ok()
+}
+
+/// Starts `rpai serve` detached, logging to the data directory.
+async fn start_server(url: &str) -> Result<(), Box<dyn Error>> {
+    let log_dir = config::data_dir();
+    std::fs::create_dir_all(&log_dir)?;
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_dir.join("server.log"))?;
+    std::process::Command::new(std::env::current_exe()?)
+        .arg("serve")
+        .stdin(std::process::Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .spawn()?;
+    for _ in 0..40 {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        if server_up(url).await {
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "the server did not start; see {}",
+        log_dir.join("server.log").display()
+    )
+    .into())
 }
 
 async fn doctor_command(bench: bool) -> Result<(), Box<dyn Error>> {

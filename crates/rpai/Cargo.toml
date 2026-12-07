@@ -12,3 +12,4 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 reqwest.workspace = true
+rpai-tui = { path = "../rpai-tui" }

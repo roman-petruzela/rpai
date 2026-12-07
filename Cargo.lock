@@ -2327,6 +2327,7 @@ dependencies = [
  "reqwest",
  "rpai-core",
  "rpai-server",
+ "rpai-tui",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -2383,15 +2384,18 @@ dependencies = [
 
 [[package]]
 name = "rpai-tui"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "crossterm",
  "futures-util",
  "ratatui",
  "reqwest",
+ "rpai-proto",
+ "rpai-render",
  "serde",
  "serde_json",
  "tokio",
+ "tokio-tungstenite 0.30.0",
 ]
 
 [[package]]
