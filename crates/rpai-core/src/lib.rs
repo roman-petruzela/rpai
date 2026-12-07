@@ -1,5 +1,6 @@
 //! Domain logic of the rpai assistant.
 
+pub mod bus;
 pub mod chat;
 pub mod clock;
 pub mod config;
