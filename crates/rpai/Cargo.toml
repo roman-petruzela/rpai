@@ -1,0 +1,12 @@
+[package]
+name = "rpai"
+version.workspace = true
+edition.workspace = true
+description = "Local personal AI assistant powered by Ollama"
+
+[dependencies]
+rpai-core = { path = "../rpai-core" }
+rpai-server = { path = "../rpai-server" }
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

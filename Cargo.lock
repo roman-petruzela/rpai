@@ -1162,19 +1162,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 
 [[package]]
-name = "jarvis-tui"
-version = "0.1.0"
-dependencies = [
- "crossterm",
- "futures-util",
- "ratatui",
- "reqwest",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
 name = "jni"
 version = "0.22.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2135,19 +2122,65 @@ dependencies = [
 
 [[package]]
 name = "rpai"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
- "async-stream",
- "axum",
+ "rpai-core",
+ "rpai-server",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "rpai-core"
+version = "0.3.0"
+dependencies = [
+ "bytes",
  "futures-util",
  "reqwest",
+ "rpai-proto",
  "rusqlite",
  "scraper",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
- "tracing-subscriber",
+]
+
+[[package]]
+name = "rpai-proto"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rpai-server"
+version = "0.3.0"
+dependencies = [
+ "async-stream",
+ "axum",
+ "futures-util",
+ "rpai-core",
+ "rpai-proto",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "rpai-tui"
+version = "0.1.0"
+dependencies = [
+ "crossterm",
+ "futures-util",
+ "ratatui",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

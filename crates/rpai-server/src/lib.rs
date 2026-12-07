@@ -1,15 +1,7 @@
+//! HTTP server: REST API, chat streaming and the embedded web client.
+
 mod api;
 mod chat;
-mod clock;
-mod config;
-mod db;
-mod llm;
-mod memory;
-mod modules;
-mod search;
-mod speech;
-mod state;
-mod text;
 mod tts;
 
 use axum::{
@@ -19,12 +11,7 @@ use axum::{
     routing::{delete, get, post, put},
     Router,
 };
-use std::error::Error;
-use tracing_subscriber::EnvFilter;
-
-use config::Config;
-use db::Db;
-use state::AppState;
+use rpai_core::state::AppState;
 
 const INDEX_HTML: &str = include_str!("../static/index.html");
 /// Requests are small JSON documents; anything larger is rejected early.
@@ -66,7 +53,7 @@ fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
-async fn shutdown_signal() {
+pub async fn shutdown_signal() {
     let ctrl_c = tokio::signal::ctrl_c();
     #[cfg(unix)]
     {
@@ -89,46 +76,9 @@ async fn shutdown_signal() {
     tracing::info!("shutdown requested");
 }
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn Error>> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,rpai=info")),
-        )
-        .with_target(false)
-        .init();
-
-    let config = Config::from_env()?;
-    let address = config.address;
-
-    let db = Db::open(&config.database_path)?;
-    tracing::info!(
-        model = %config.ollama.chat_model,
-        memory_model = %config.ollama.memory_model,
-        ollama = %config.ollama.base_url,
-        concurrency = config.ollama.concurrency,
-        web_search = config.web_search_enabled,
-        memory_auto = config.memory.auto_analysis,
-        tts = config.tts.is_some(),
-        "configuration loaded"
-    );
-    if config.api_token.is_none() && !address.ip().is_loopback() {
-        tracing::warn!(
-            %address,
-            "listening on a non-loopback address without JARVIS_API_TOKEN; anyone on the network can use the assistant"
-        );
-    }
-
-    let state = AppState::new(config, db).await?;
-    match state.llm.version().await {
-        Ok(version) => tracing::info!(%version, "Ollama reachable"),
-        Err(error) => tracing::warn!(%error, "Ollama is not reachable yet"),
-    }
-
-    let listener = tokio::net::TcpListener::bind(address).await?;
-    tracing::info!("J.A.R.V.I.S. online at http://{address}");
+/// Serves the API until a shutdown signal arrives.
+pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::io::Result<()> {
     axum::serve(listener, router(state))
         .with_graceful_shutdown(shutdown_signal())
-        .await?;
-    Ok(())
+        .await
 }

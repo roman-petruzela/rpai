@@ -1,0 +1,16 @@
+[package]
+name = "rpai-server"
+version.workspace = true
+edition.workspace = true
+description = "HTTP/WebSocket server for rpai"
+
+[dependencies]
+rpai-core = { path = "../rpai-core" }
+rpai-proto = { path = "../rpai-proto" }
+axum.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+futures-util.workspace = true
+async-stream.workspace = true
+tracing.workspace = true

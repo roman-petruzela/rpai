@@ -1,12 +1,13 @@
 [package]
-name = "jarvis-tui"
+name = "rpai-tui"
 version = "0.1.0"
 edition = "2021"
-description = "Animated terminal client for the J.A.R.V.I.S. assistant"
+description = "Animated terminal client for rpai"
 
 [[bin]]
-name = "jarvis-tui"
+name = "rpai-tui"
 path = "src/main.rs"
+
 
 [dependencies]
 ratatui = { version = "0.30", features = ["crossterm_0_29", "unstable-rendered-line-info"] }

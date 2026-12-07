@@ -10,11 +10,15 @@ use serde::{Deserialize, Serialize};
 use std::convert::Infallible;
 use tokio::sync::mpsc;
 
-use super::{
-    events::{ChatEvent, Completion},
-    pipeline::{self, ChatInput},
+use rpai_core::{
+    chat::{
+        events::{ChatEvent, Completion},
+        pipeline::{self, ChatInput},
+    },
+    state::AppState,
 };
-use crate::{api::ApiError, state::AppState};
+
+use crate::api::ApiError;
 
 const MAX_MESSAGE_CHARS: usize = 12_000;
 const MAX_SESSION_CHARS: usize = 64;
@@ -83,7 +87,7 @@ pub async fn chat_stream_handler(
     // pipeline observes and uses to stop generation.
     let stream = async_stream::stream! {
         while let Some(event) = receiver.recv().await {
-            yield Ok(event.into_sse());
+            yield Ok(sse_event(event));
         }
     };
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
@@ -112,4 +116,31 @@ pub async fn chat_handler(
     Err(ApiError::bad_gateway(error.unwrap_or_else(|| {
         "The response could not be completed.".to_string()
     })))
+}
+
+fn json_event(name: &str, value: &impl Serialize) -> Event {
+    match Event::default().event(name).json_data(value) {
+        Ok(event) => event,
+        Err(error) => {
+            tracing::error!(%error, event = name, "failed to serialize SSE event");
+            Event::default()
+                .event("log")
+                .data(format!("ERROR: invalid {name} event"))
+        }
+    }
+}
+
+fn sse_event(event: ChatEvent) -> Event {
+    match event {
+        ChatEvent::Log(text) => Event::default().event("log").data(text),
+        ChatEvent::Status(state) => json_event("status", &serde_json::json!({ "state": state })),
+        // A lone carriage return would be read as a line break by SSE parsers.
+        ChatEvent::Token(text) => Event::default()
+            .event("message")
+            .data(text.replace('\r', "")),
+        ChatEvent::Sources(results) => json_event("sources", &results),
+        ChatEvent::Speech(text) => Event::default().event("speech").data(text),
+        ChatEvent::Done(summary) => json_event("done", &summary),
+        ChatEvent::Error(text) => Event::default().event("error").data(text),
+    }
 }

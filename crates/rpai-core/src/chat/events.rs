@@ -1,10 +1,9 @@
-//! Events produced while answering a chat message, and their SSE encoding.
+//! Events produced while answering a chat message.
 //!
 //! `log`, `message` and `error` keep the format used by earlier frontends.
 //! `status`, `sources`, `speech` and `done` are additions that older clients
 //! ignore.
 
-use axum::response::sse::Event;
 use serde::Serialize;
 
 use std::collections::BTreeMap;
@@ -72,33 +71,4 @@ pub enum ChatEvent {
     Speech(String),
     Done(Box<DoneSummary>),
     Error(String),
-}
-
-fn json_event(name: &str, value: &impl Serialize) -> Event {
-    match Event::default().event(name).json_data(value) {
-        Ok(event) => event,
-        Err(error) => {
-            tracing::error!(%error, event = name, "failed to serialize SSE event");
-            Event::default()
-                .event("log")
-                .data(format!("ERROR: invalid {name} event"))
-        }
-    }
-}
-
-impl ChatEvent {
-    pub fn into_sse(self) -> Event {
-        match self {
-            Self::Log(text) => Event::default().event("log").data(text),
-            Self::Status(state) => json_event("status", &serde_json::json!({ "state": state })),
-            // A lone carriage return would be read as a line break by SSE parsers.
-            Self::Token(text) => Event::default()
-                .event("message")
-                .data(text.replace('\r', "")),
-            Self::Sources(results) => json_event("sources", &results),
-            Self::Speech(text) => Event::default().event("speech").data(text),
-            Self::Done(summary) => json_event("done", &summary),
-            Self::Error(text) => Event::default().event("error").data(text),
-        }
-    }
 }

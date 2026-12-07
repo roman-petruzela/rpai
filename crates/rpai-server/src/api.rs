@@ -11,7 +11,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-use crate::{memory, modules::GovernorState, state::AppState};
+use rpai_core::{memory, modules::GovernorState, state::AppState};
 
 #[derive(Debug)]
 pub struct ApiError {
@@ -153,7 +153,7 @@ fn default_history_limit() -> usize {
 pub async fn history(
     State(state): State<AppState>,
     Query(query): Query<HistoryQuery>,
-) -> Result<Json<Vec<crate::db::HistoryEntry>>, ApiError> {
+) -> Result<Json<Vec<rpai_core::db::HistoryEntry>>, ApiError> {
     state
         .db
         .recent_history(&query.session_id, query.limit.clamp(1, 200))
@@ -274,7 +274,7 @@ mod tests {
 
 #[derive(Serialize)]
 pub struct ModulesResponse {
-    modules: Vec<crate::modules::registry::ModuleStatus>,
+    modules: Vec<rpai_core::modules::registry::ModuleStatus>,
     /// Manifests that could not be loaded, with the reason.
     problems: Vec<String>,
 }

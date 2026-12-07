@@ -14,7 +14,9 @@ use axum::{
 };
 use serde::Deserialize;
 
-use crate::{api::ApiError, speech, state::AppState};
+use rpai_core::{speech, state::AppState};
+
+use crate::api::ApiError;
 
 const MAX_TTS_CHARS: usize = 600;
 

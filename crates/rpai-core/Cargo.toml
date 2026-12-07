@@ -1,0 +1,20 @@
+[package]
+name = "rpai-core"
+version.workspace = true
+edition.workspace = true
+description = "Domain logic of the rpai assistant: providers, memory, chat pipeline, modules"
+
+[dependencies]
+rpai-proto = { path = "../rpai-proto" }
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+reqwest.workspace = true
+futures-util.workspace = true
+rusqlite.workspace = true
+scraper.workspace = true
+bytes.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

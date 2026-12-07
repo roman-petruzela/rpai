@@ -1,6 +1,6 @@
 //! Ollama HTTP client: streaming chat, embeddings and health checks.
 
-use axum::body::Bytes;
+use bytes::Bytes;
 use futures_util::{stream::BoxStream, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, fmt, time::Duration};

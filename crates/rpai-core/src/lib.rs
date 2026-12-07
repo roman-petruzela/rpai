@@ -1,0 +1,13 @@
+//! Domain logic of the rpai assistant.
+
+pub mod chat;
+pub mod clock;
+pub mod config;
+pub mod db;
+pub mod llm;
+pub mod memory;
+pub mod modules;
+pub mod search;
+pub mod speech;
+pub mod state;
+pub mod text;

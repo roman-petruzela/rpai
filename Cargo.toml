@@ -1,14 +1,14 @@
 [workspace]
-members = [".", "tui"]
+members = ["crates/*"]
 resolver = "2"
 
-[package]
-name = "rpai"
-version = "0.2.0"
+[workspace.package]
+version = "0.3.0"
 edition = "2021"
-description = "Local personal AI assistant powered by Ollama"
+license = "MIT"
+repository = "https://github.com/roman-petruzela/rpai"
 
-[dependencies]
+[workspace.dependencies]
 axum = "0.8"
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
@@ -18,11 +18,9 @@ futures-util = "0.3"
 async-stream = "0.3"
 rusqlite = { version = "0.32", features = ["bundled"] }
 scraper = "0.29"
+bytes = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
-
-[dev-dependencies]
-tokio = { version = "1", features = ["full", "test-util"] }
 
 [profile.release]
 lto = true
