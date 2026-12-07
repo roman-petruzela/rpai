@@ -215,6 +215,7 @@ async fn serve() -> Result<(), Box<dyn Error>> {
         Ok(version) => tracing::info!(%version, "Ollama reachable"),
         Err(error) => tracing::warn!(%error, "Ollama is not reachable yet"),
     }
+    rpai_core::metrics::start(state.bus.clone(), state.scheduler.clone());
     let listener = tokio::net::TcpListener::bind(address).await?;
     tracing::info!("{bot_name} online at http://{address}");
     rpai_server::serve(listener, state).await?;
